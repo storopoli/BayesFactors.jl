@@ -23,6 +23,17 @@ Fields:
 - `l1`: `log q − log g` at the posterior draws, a (draws, chains) matrix; `l2`: the same at
   the proposal draws.
 - `flags`: the diagnostics that fired, as symbols, whether or not `warn` was set.
+
+# Stability
+
+Stable API: the accessors [`logevidence`](@ref) and [`nse`](@ref); the fields `flags`,
+`failure`, `converged`, `ndraws`, `nchains`, `nparams` and `ess`; and the diagnostic values
+that have a threshold keyword: `overlap`, `max_weight_share`, `chain_discrepancy`,
+`rhat_max` and `nse`. The other fields are for inspection and may change between minor
+versions, among them the log ratios `l1` and `l2`, the internals of `proposal`, the
+per-chain values `chain_logevidence` and `chain_nse`, the iteration details `iterations`
+and `bisection`, and the weight `s1`. The positional constructor of `BridgeEstimate` is
+not public.
 """
 struct BridgeEstimate{P<:AbstractProposal} <: AbstractEvidence
     logevidence::Float64

@@ -50,6 +50,10 @@ bias of a kernel estimate grows as `h²` for small `h`, so the bias of `log f̂`
 roughly `−sensitivity / 3.75`. It is reported apart from the NSE and never added to it.
 `kish` is the Kish effective number of draws under the kernel, `(Σkᵢ)² / Σkᵢ²` with `kᵢ`
 the kernel values.
+
+Stable API: [`logbf`](@ref), [`nse`](@ref), `inv` and the fields `failure`, `models`,
+`label` and `flags`; the other fields are for inspection and may change between minor
+versions, and the positional constructor is not public.
 """
 struct SavageDickeyEstimate <: AbstractBayesFactor
     logbf::Float64
