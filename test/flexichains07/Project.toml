@@ -1,0 +1,18 @@
+[deps]
+AbstractMCMC = "80f14c24-f653-4e6a-9b94-39d6b0f70001"
+BayesFactors = "8b0fe3f2-aa10-4cb4-b291-d933fee2e144"
+Distributions = "31c24e10-a181-5473-b8eb-7969acd0382f"
+DynamicPPL = "366bfd00-2699-11ea-058f-f148b4cae6d8"
+FlexiChains = "4a37a8b9-6e57-4b92-8664-298d46e639f7"
+SpecialFunctions = "276daf66-3868-5448-9aa4-cd146d93841b"
+StableRNGs = "860ef19b-820b-49d6-a774-d7a799459cd3"
+Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
+
+[compat]
+AbstractMCMC = "5"
+Distributions = "0.25"
+DynamicPPL = "0.42.14"
+FlexiChains = "0.7"
+SpecialFunctions = "2"
+StableRNGs = "1"
+Test = "1"

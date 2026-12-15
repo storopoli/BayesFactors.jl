@@ -54,3 +54,82 @@ jobs:
           files: lcov.info
           token: ${{ secrets.CODECOV_TOKEN }}
           fail_ci_if_error: false
+
+  turing:
+    name: Turing - Julia ${{ matrix.version }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      # julia-actions/cache deletes its old caches
+      actions: write
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        version:
+          - "1.10"
+          - "1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: ${{ matrix.version }}
+      - uses: julia-actions/cache@v3
+      # The test environment cannot name the package by path ([sources] needs Julia
+      # 1.11), so develop it here. Newer Julia versions write a [sources] section into
+      # test/turing/Project.toml; it is not committed.
+      - name: Install the test environment
+        shell: julia --color=yes --project=test/turing {0}
+        run: |
+          using Pkg
+          Pkg.develop(path = ".")
+          Pkg.instantiate()
+      - name: Run the tests
+        run: julia --color=yes --code-coverage=@ --project=test/turing test/turing/runtests.jl
+      - uses: julia-actions/julia-processcoverage@v1
+        with:
+          directories: src,ext
+      - uses: codecov/codecov-action@v7
+        # The upload is optional: a missing CODECOV_TOKEN must not fail the job.
+        continue-on-error: true
+        with:
+          files: lcov.info
+          token: ${{ secrets.CODECOV_TOKEN }}
+          fail_ci_if_error: false
+
+  flexichains07:
+    name: FlexiChains 0.7 - Julia 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      # julia-actions/cache deletes its old caches
+      actions: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: "1"
+      - uses: julia-actions/cache@v3
+      - name: Install the test environment
+        shell: julia --color=yes --project=test/flexichains07 {0}
+        run: |
+          using Pkg
+          Pkg.develop(path = ".")
+          Pkg.instantiate()
+      - name: Run the tests
+        run: julia --color=yes --code-coverage=@ --project=test/flexichains07 test/flexichains07/runtests.jl
+      - uses: julia-actions/julia-processcoverage@v1
+        with:
+          directories: src,ext
+      - uses: codecov/codecov-action@v7
+        # The upload is optional: a missing CODECOV_TOKEN must not fail the job.
+        continue-on-error: true
+        with:
+          files: lcov.info
+          token: ${{ secrets.CODECOV_TOKEN }}
+          fail_ci_if_error: false
