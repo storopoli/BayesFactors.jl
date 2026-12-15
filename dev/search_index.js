@@ -1,0 +1,3 @@
+var documenterSearchIndex = {"docs":
+[{"category":"section","location":"#BayesFactors.jl","page":"Home","text":"BayesFactors.jl is a Julia package for marginal likelihoods by bridge sampling, Bayes factors, posterior model probabilities and default Bayesian tests.\n\nThe package is under development and has no usable functions yet.","title":"BayesFactors.jl"},{"category":"module","location":"#BayesFactors","page":"Home","text":"BayesFactors\n\nMarginal likelihoods by bridge sampling, Bayes factors and posterior model probabilities, and default Bayesian tests.\n\n\n\n\n\n","title":"BayesFactors"}]
+}
