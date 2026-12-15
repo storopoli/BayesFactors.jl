@@ -351,6 +351,139 @@ end
     end
 end
 
+# A bridge estimate of a standard normal target with a fixed proposal centred `c` away:
+# c = 8 fires :overlap, :weight_share and :nse (with an NSE above 0.5), c = 4 only :nse.
+function flagged_estimate(c=8.0)
+    t = Gaussian([0.0], LowerTriangular(fill(1.0, 1, 1)), 0.0)
+    g = NormalProposal([c], fill(1.0, 1, 1))
+    θ = chains(StableRNG(83), t, 500, 4)
+    return bridgesampling(StableRNG(82), t, θ; proposal=g, warn=false)
+end
+
+@testset "Flags in comparisons" begin
+    clean = bridgesampling(StableRNG(80), NN, draws(StableRNG(81), NN, 500, 4); warn=false)
+    @test isempty(clean.flags)
+    flagged = flagged_estimate()
+    @test flagged.flags == [:overlap, :weight_share, :nse]
+    @test nse(flagged) > 0.5
+    mild = flagged_estimate(4.0)
+    @test mild.flags == [:nse]
+
+    @testset "Bayes factors" begin
+        # Carried into the result in the order of the models, with one warning.
+        bf = @test_logs (
+            :warn,
+            "evidence estimates with diagnostic flags: alt (overlap, weight_share, nse)",
+        ) bayesfactor(flagged, clean; models=("alt", "null"))
+        @test bf.flags == ([:overlap, :weight_share, :nse], Symbol[])
+        @test bf.flags isa Tuple{Vector{Symbol},Vector{Symbol}}
+        # A copy: the result does not share the estimate's vector.
+        @test bf.flags[1] !== flagged.flags
+        # The second model.
+        b2 = @test_logs (:warn, "evidence estimates with diagnostic flags: second (nse)") bayesfactor(
+            clean, mild
+        )
+        @test b2.flags == (Symbol[], [:nse])
+        # Both models in one warning.
+        b3 = @test_logs (
+            :warn,
+            "evidence estimates with diagnostic flags: a (overlap, weight_share, nse); b (nse)",
+        ) bayesfactor(flagged, mild; models=("a", "b"))
+        @test b3.flags == ([:overlap, :weight_share, :nse], [:nse])
+        # warn = false: the same result, no warning.
+        @test @test_logs(bayesfactor(flagged, clean; models=("alt", "null"), warn=false)) ==
+            bf
+        # inv swaps the flags with the models.
+        b = inv(bf)
+        @test b.models == ("null", "alt")
+        @test b.flags == (Symbol[], [:overlap, :weight_share, :nse])
+        @test inv(b).flags == bf.flags && inv(b) == bf
+        # No flags: none recorded, no warning, from a clean estimate or a LogEvidence.
+        b0 = @test_logs bayesfactor(clean, LogEvidence(-15.0, 0.01))
+        @test b0.flags == (Symbol[], Symbol[])
+        @test @test_logs(bayesfactor(LogEvidence(1.0), LogEvidence(0.0))).flags ==
+            (Symbol[], Symbol[])
+    end
+
+    @testset "Printing" begin
+        bf = bayesfactor(flagged, clean; models=("alt", "null"), warn=false)
+        s = sprint(show, MIME("text/plain"), bf)
+        @test endswith(s, "numerical error)\n  flags (alt): overlap, weight_share, nse")
+        @test !occursin("flags (null)", s)
+        s = sprint(show, MIME("text/plain"), inv(bf))
+        @test startswith(s, "BayesFactor: null over alt\n")
+        @test endswith(s, "numerical error)\n  flags (alt): overlap, weight_share, nse")
+        s = sprint(show, MIME("text/plain"), bayesfactor(flagged, mild; warn=false))
+        @test endswith(
+            s, "\n  flags (first): overlap, weight_share, nse\n  flags (second): nse"
+        )
+        # Without flags the printed form is that of a result built without them.
+        b0 = bayesfactor(clean, LogEvidence(-15.0, 0.01))
+        plain = BayesFactor(logbf(b0), nse(b0), 0.0, ("first", "second"), "")
+        @test sprint(show, MIME("text/plain"), b0) ==
+            sprint(show, MIME("text/plain"), plain)
+        @test !occursin("flags", sprint(show, MIME("text/plain"), b0))
+    end
+
+    @testset "Constructor" begin
+        @test BayesFactor(1.0).flags == (Symbol[], Symbol[])
+        @test BayesFactor(1.0, 0.1, 0.0, ("a", "b"), "x").flags == (Symbol[], Symbol[])
+        f = [:nse]
+        bf = BayesFactor(1.0; nse=0.2, flags=(f, Symbol[]))
+        @test bf.flags == ([:nse], Symbol[])
+        push!(f, :rhat)
+        @test bf.flags == ([:nse], Symbol[])
+        @test inv(bf).flags == (Symbol[], [:nse])
+        @test occursin("\n  flags (alternative): nse", sprint(show, MIME("text/plain"), bf))
+        # Equality and hashing by value, flags included.
+        @test BayesFactor(1.0) == BayesFactor(1.0)
+        @test hash(BayesFactor(1.0)) == hash(BayesFactor(1.0))
+        @test BayesFactor(1.0; nse=0.2, flags=([:nse], Symbol[])) == bf
+        @test hash(BayesFactor(1.0; nse=0.2, flags=([:nse], Symbol[]))) == hash(bf)
+        @test BayesFactor(1.0; nse=0.2) != bf
+        @test BayesFactor(1.0; nse=0.2, flags=(Symbol[], [:nse])) != bf
+    end
+
+    @testset "Posterior probabilities" begin
+        es = (; alt=flagged, null=clean)
+        p = @test_logs (:warn, r"NSE exceeds 0.5") (
+            :warn,
+            "evidence estimates with diagnostic flags: alt (overlap, weight_share, nse)",
+        ) posterior_probabilities(es)
+        @test p.flags == (; alt=[:overlap, :weight_share, :nse], null=Symbol[])
+        @test p.flags.alt !== flagged.flags
+        # warn = false silences both warnings and changes nothing else.
+        @test @test_logs(posterior_probabilities(es; warn=false)) == p
+        # The flags warning alone.
+        p2 = @test_logs (:warn, "evidence estimates with diagnostic flags: b (nse)") posterior_probabilities((;
+            a=clean, b=mild
+        ))
+        @test p2.flags == (; a=Symbol[], b=[:nse])
+        # The NSE warning alone, silenced by warn = false.
+        es = (; a=LogEvidence(0.0, 0.8), b=LogEvidence(-0.5, 0.05))
+        @test_logs (:warn, r"NSE exceeds 0.5") posterior_probabilities(es)
+        @test_logs posterior_probabilities(es; warn=false)
+        # No flags.
+        p0 = @test_logs posterior_probabilities((; a=clean, b=LogEvidence(-15.0, 0.01)))
+        @test p0.flags == (; a=Symbol[], b=Symbol[])
+        @test !occursin("flags", sprint(show, MIME("text/plain"), p0))
+        # Printed on the model's line, only for a model that has flags.
+        lines = split(sprint(show, MIME("text/plain"), p), '\n')
+        @test startswith(lines[2], "  alt:  ")
+        @test endswith(lines[2], "(NSE), flags: overlap, weight_share, nse")
+        @test !occursin("flags", lines[3])
+        p = posterior_probabilities(es; prior=(1, 3), warn=false)
+        @test !occursin("flags", sprint(show, MIME("text/plain"), p))
+        p = posterior_probabilities((; a=clean, b=mild); prior=(1, 3), warn=false)
+        @test endswith(sprint(show, MIME("text/plain"), p), ", prior 0.75, flags: nse")
+        # Equality and hashing by value.
+        q = posterior_probabilities((; a=LogEvidence(0.0), b=LogEvidence(-1.0)))
+        r = posterior_probabilities((; a=LogEvidence(0.0), b=LogEvidence(-1.0)))
+        @test q == r && hash(q) == hash(r)
+        @test q != posterior_probabilities((; a=LogEvidence(0.0), b=LogEvidence(-2.0)))
+    end
+end
+
 # Normal posterior N(m, s²), with draws of the standardised value z: the expected kernel
 # estimate with bandwidth h is the N(m, s² + h²) density.
 smoothed_normal(m, s, θ0, h) = logpdf(Normal(m, sqrt(s^2 + h^2)), θ0)
@@ -530,6 +663,10 @@ smoothed_normal(m, s, θ0, h) = logpdf(Normal(m, sqrt(s^2 + h^2)), θ0)
         )
         @test sd.flags == [:smoothing]
         @test sd.posterior.sensitivity > 8 * sd.posterior.nse
+        # The flags describe the estimate, not one model: inv keeps them as they are.
+        @test inv(sd).flags == [:smoothing] && inv(sd).models == ("null", "alternative")
+        @test logbf(inv(sd)) == -logbf(sd)
+        @test endswith(sprint(show, MIME("text/plain"), inv(sd)), "\n  flags: smoothing")
         # The warning states the sign of the field: the estimate at h/2 minus that at 2h.
         Δ = round(sd.posterior.sensitivity; sigdigits=2)
         @test Δ > 0

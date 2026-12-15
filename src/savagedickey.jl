@@ -40,7 +40,9 @@ Fields:
   `logdensity`, `nse`, `bandwidth` (on the unconstrained scale), `sensitivity`, `kish`,
   `ndraws` and `nchains`.
 - `prior`: the same for the prior draws, or `nothing` when the prior density is exact.
-- `flags`: the diagnostics that fired, as symbols, whether or not `warn` was set.
+- `flags`: the diagnostics that fired, as symbols, whether or not `warn` was set. They
+  describe the estimate as a whole, so `flags` is one vector, where a
+  [`BayesFactor`](@ref) holds one per model, and `inv` keeps it unchanged.
 
 `sensitivity` is the log density estimate at `θ₀` with bandwidth `h/2` minus the log
 density estimate at `θ₀` with bandwidth `2h`, both on the unconstrained scale. The smoothing

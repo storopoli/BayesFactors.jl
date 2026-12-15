@@ -47,6 +47,18 @@ that is `NaN` or infinite. A log evidence of
 `-Inf` (a model that gives the data probability zero) is allowed and gives a Bayes factor of
 0 or `Inf`; two of them are an error.
 
+## Flags in the results
+
+A bridge sampling estimate records the diagnostics that fired in its `flags` field (see
+[Diagnostics](diagnostics.md)). `bayesfactor` carries them into the result: `bf.flags`
+holds the flags of the two estimates, in the order of the models, and the printed result
+gets a line `flags (name): ...` for each model whose estimate has any. `inv` swaps them
+with the models. A [`LogEvidence`](@ref) has no flags, and a result without flags prints
+as above. `bayesfactor` also emits one warning that names the flagged models and their
+flags; `warn = false` silences it, and the flags are recorded either way.
+[`posterior_probabilities`](@ref) does the same: `p.flags` is a named tuple with one
+vector of flags per model, and a model's flags are printed on its line.
+
 ## Posterior model probabilities
 
 [`posterior_probabilities`](@ref) takes any number of models as a named tuple and returns
@@ -90,7 +102,8 @@ The NSE of each probability comes from the first-order delta method,
 
 which follows from ``\partial p_k / \partial \ell_j = p_k (\delta_{kj} - p_j)``. The
 approximation is linear in the log evidences, so it is poor when an NSE is large; a warning
-is printed when any NSE exceeds 0.5.
+is printed when any NSE exceeds 0.5. `warn = false` silences it, along with the warning
+about flags.
 
 ## Independence of the estimates
 
