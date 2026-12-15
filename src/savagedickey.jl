@@ -34,14 +34,16 @@ Fields:
 - `transform`: the map to the unconstrained scale, `:identity`, `:log_lower`
   (`log(θ − lo)`), `:log_upper` (`log(hi − θ)`) or `:logit`.
 - `logprior`, `logposterior`: the log prior and log posterior densities at `θ0` on the
-  original scale. `logbf = logprior − logposterior`.
+  original scale. `savagedickey` returns `logbf = logprior − logposterior`; `inv` negates
+  `logbf` and keeps both densities.
 - `posterior`: the kernel estimate from the posterior draws, a named tuple with
   `logdensity`, `nse`, `bandwidth` (on the unconstrained scale), `sensitivity`, `kish`,
   `ndraws` and `nchains`.
 - `prior`: the same for the prior draws, or `nothing` when the prior density is exact.
 - `flags`: the diagnostics that fired, as symbols, whether or not `warn` was set.
 
-`sensitivity` is `log f̂(θ₀)` with bandwidth `h/2` minus the same with `2h`. The smoothing
+`sensitivity` is the log density estimate at `θ₀` with bandwidth `h/2` minus the log
+density estimate at `θ₀` with bandwidth `2h`, both on the unconstrained scale. The smoothing
 bias of a kernel estimate grows as `h²` for small `h`, so the bias of `log f̂` at `h` is
 roughly `−sensitivity / 3.75`. It is reported apart from the NSE and never added to it.
 `kish` is the Kish effective number of draws under the kernel, `(Σkᵢ)² / Σkᵢ²` with `kᵢ`
@@ -122,8 +124,7 @@ function _print_density(io, what, d, transform)
     if isfinite(d.kish)
         kish = d.kish >= 100 ? round(Int, d.kish) : round(d.kish; sigdigits=2)
         print(io, "\n    ", kish, " effective draws under the kernel")
-        print(io, ", log density changes by ", round(d.sensitivity; sigdigits=2))
-        print(io, " from h/2 to 2h")
+        print(io, ", log density at h/2 minus at 2h: ", round(d.sensitivity; sigdigits=2))
     end
     return nothing
 end
@@ -155,11 +156,17 @@ The ratio equals the Bayes factor of `M₁` over `M₀` only when
 - `M₀` has the same likelihood as `M₁` with `θ` fixed at `θ0`;
 - the prior of the other parameters under `M₀` equals their prior under `M₁` conditional
   on `θ = θ0`;
-- the prior and posterior densities of `θ` are finite and positive at `θ0`.
+- the prior and posterior densities of `θ` are finite and positive at `θ0`;
+- both densities are continuous at `θ0`.
 
-The first two are not checked. When they fail the result is not the Bayes factor; bridge
-sampling the two models with [`bridgesampling`](@ref) and [`bayesfactor`](@ref) is then the
-way to go.
+A density is defined only up to its values on a set of probability zero, so the ratio at a
+single point is meaningful only for the continuous version. At a jump the kernel estimate
+tends to the mean of the two one-sided limits, while `logpdf` of the prior may return
+either side or neither, and the result is then not the Bayes factor.
+
+The first two conditions and continuity are not checked. When they fail the result is not
+the Bayes factor; bridge sampling the two models with [`bridgesampling`](@ref) and
+[`bayesfactor`](@ref) is then the way to go.
 
 # Method
 
@@ -186,18 +193,23 @@ Each has a flag in `flags`, and a warning when `warn = true`:
 |:-----|:-----------|
 | `:nse` | the NSE exceeds `nse_limit` |
 | `:kish` | fewer than `kish_limit` effective posterior draws under the kernel; the NSE then understates the error |
-| `:smoothing` | the posterior density estimate changes by more than `smoothing_limit` times its NSE, and by more than 0.05, between bandwidths `h/2` and `2h`; the smoothing bias then likely exceeds the NSE |
+| `:smoothing` | the posterior log density estimate at bandwidth `h/2` minus that at `2h` exceeds `smoothing_limit` times its NSE, and 0.05, in absolute value; the smoothing bias then likely exceeds the NSE |
 | `:prior_kish`, `:prior_smoothing` | the same for the prior draws |
+
+The thresholds must be finite and ≥ 0.
 
 # Errors and failures
 
 A null value on the boundary of the support or outside it is an error: the Savage-Dickey
 ratio needs a null inside the support (bridge sample the two models instead). So are a
 discrete prior, a prior density at `θ0` that is zero or infinite, draws on the boundary of
-or outside the support, non-finite draws, and a bandwidth of zero (for example from
-constant draws). If no draw lies within 4 bandwidths of `θ0` on the unconstrained scale,
-the draws say nothing about the density there: the estimate fails, with `logbf` and `nse`
-`NaN` and the reason in `failure`.
+or outside the support, non-finite draws, draws that are constant on the unconstrained scale
+(whatever the bandwidth), and a bandwidth of zero (for example from more than half of the
+draws being equal) or not finite, after conversion to `Float64`. If no draw lies within 4
+bandwidths of `θ0` on the unconstrained scale, the draws say nothing about the density
+there: the estimate fails, with `logbf` and `nse` `NaN` and the reason in `failure`. It
+fails in the same way when the NSE cannot be computed, as when all but a few draws are
+equal.
 
 ```julia
 using Distributions
@@ -223,6 +235,7 @@ function savagedickey(
             "Savage-Dickey ratio needs a prior density",
         ),
     )
+    limits = _check_limits((; nse_limit, kish_limit, smoothing_limit))
     lo, hi, θ0 = _check_null(support, θ0)
     lp = Float64(Distributions.logpdf(prior, θ0))
     isfinite(lp) || throw(
@@ -232,9 +245,7 @@ function savagedickey(
         ),
     )
     post = _density_at(draws, θ0, lo, hi, bandwidth, "posterior draws")
-    return _savagedickey(
-        lp, nothing, post, θ0, lo, hi, warn, (; nse_limit, kish_limit, smoothing_limit)
-    )
+    return _savagedickey(lp, nothing, post, θ0, lo, hi, warn, limits)
 end
 
 function savagedickey(
@@ -249,19 +260,11 @@ function savagedickey(
     kish_limit::Real=DEFAULT_SD_LIMITS.kish_limit,
     smoothing_limit::Real=DEFAULT_SD_LIMITS.smoothing_limit,
 )
+    limits = _check_limits((; nse_limit, kish_limit, smoothing_limit))
     lo, hi, θ0 = _check_null(support, θ0)
     post = _density_at(draws, θ0, lo, hi, bandwidth, "posterior draws")
     pri = _density_at(prior_draws, θ0, lo, hi, prior_bandwidth, "prior draws")
-    return _savagedickey(
-        pri.logdensity,
-        pri,
-        post,
-        θ0,
-        lo,
-        hi,
-        warn,
-        (; nse_limit, kish_limit, smoothing_limit),
-    )
+    return _savagedickey(pri.logdensity, pri, post, θ0, lo, hi, warn, limits)
 end
 
 function _savagedickey(lp, pri, post, θ0, lo, hi, warn, limits)
@@ -304,7 +307,7 @@ function _sd_flags(failure, se, post, pri, limits)
         push!(msgs, "the Savage-Dickey estimate failed: $failure")
         return flags, msgs
     end
-    if se > limits.nse_limit
+    if !(se <= limits.nse_limit)
         push!(flags, :nse)
         push!(
             msgs,
@@ -315,7 +318,7 @@ function _sd_flags(failure, se, post, pri, limits)
     for (d, prefix, what) in ((post, "", "posterior"), (pri, "prior_", "prior"))
         d === nothing && continue
         s = d.summary
-        if s.kish < limits.kish_limit
+        if !(s.kish >= limits.kish_limit)
             push!(flags, Symbol(prefix, "kish"))
             push!(
                 msgs,
@@ -324,13 +327,13 @@ function _sd_flags(failure, se, post, pri, limits)
                 "the NSE understates the error",
             )
         end
-        if abs(s.sensitivity) > max(limits.smoothing_limit * s.nse, SMOOTHING_FLOOR)
+        if !(abs(s.sensitivity) <= max(limits.smoothing_limit * s.nse, SMOOTHING_FLOOR))
             push!(flags, Symbol(prefix, "smoothing"))
             push!(
                 msgs,
-                "the $what density estimate depends on the bandwidth: log f̂(θ₀) changes " *
-                "by $(round(s.sensitivity; sigdigits=2)) between h/2 and 2h, more than " *
-                "smoothing_limit = $(limits.smoothing_limit) times its NSE " *
+                "the $what density estimate depends on the bandwidth: log f̂(θ₀) at h/2 " *
+                "minus log f̂(θ₀) at 2h is $(round(s.sensitivity; sigdigits=2)), more " *
+                "than smoothing_limit = $(limits.smoothing_limit) times its NSE " *
                 "$(round(s.nse; sigdigits=2)); the smoothing bias may exceed the NSE",
             )
         end
@@ -338,9 +341,11 @@ function _sd_flags(failure, se, post, pri, limits)
     return flags, msgs
 end
 
-# Support and null value: lo < θ0 < hi, both as Float64.
+# Support and null value: lo < θ0 < hi, both as Float64. A finite bound outside the Float64
+# range would change the transform, so it is an error.
 function _check_null(support, θ0)
-    lo, hi = Float64(support[1]), Float64(support[2])
+    lo = _float64(support[1], "the lower bound of the support")
+    hi = _float64(support[2], "the upper bound of the support")
     (!isnan(lo) && !isnan(hi) && lo < hi) ||
         throw(ArgumentError("the support must be (lo, hi) with lo < hi, got $support"))
     θ = Float64(θ0)
@@ -415,17 +420,29 @@ function _density_at(draws, θ0, lo, hi, bandwidth, what)
     )
     u0 = _unconstrain(kind, θ0, lo, hi)
     h = _bandwidth(U, bandwidth, what)
+    # The rule-of-thumb bandwidth is zero for constant draws; a given bandwidth is not.
+    allequal(U) && throw(
+        ArgumentError(
+            "the $what are constant on the unconstrained scale; a density cannot be " *
+            "estimated from them",
+        ),
+    )
     k = _kde(U, u0, h)
     summary(logf, nse, sensitivity, kish) =
         DensitySummary((logf, nse, h, sensitivity, kish, n * m, m))
-    if k.distance > FAR_BANDWIDTHS
-        failure =
-            "the null value is $(round(k.distance; sigdigits=3)) bandwidths from the " *
-            "nearest of the $what on the unconstrained scale; the draws carry no " *
-            "information about the density there"
+    failure = if k.distance > FAR_BANDWIDTHS
+        "the null value is $(round(k.distance; sigdigits=3)) bandwidths from the " *
+        "nearest of the $what on the unconstrained scale; the draws carry no " *
+        "information about the density there"
+    elseif !isfinite(k.nse)
+        "the numerical standard error of the density estimate from the $what is " *
+        "$(k.nse): the Monte Carlo standard error of the kernel values could not be " *
+        "computed, as when all but a few of the draws are equal"
+    end
+    if failure !== nothing
         return (; logdensity=NaN, nse=NaN, failure, summary=summary(NaN, NaN, NaN, NaN))
     end
-    Δ = _kde(U, u0, h / 2).logf - _kde(U, u0, 2h).logf
+    Δ = _kde_logf(U, u0, h / 2) - _kde_logf(U, u0, 2h)
     logf = k.logf + _logjacobian(kind, θ0, lo, hi)
     return (;
         logdensity=logf, nse=k.nse, failure=nothing, summary=summary(logf, k.nse, Δ, k.kish)
@@ -433,9 +450,13 @@ function _density_at(draws, θ0, lo, hi, bandwidth, what)
 end
 
 function _bandwidth(U, bandwidth::Real, what)
-    (isfinite(bandwidth) && bandwidth > 0) ||
-        throw(ArgumentError("the bandwidth must be positive and finite, got $bandwidth"))
-    return Float64(bandwidth)
+    h = Float64(bandwidth)
+    (isfinite(h) && h > 0) || throw(
+        ArgumentError(
+            "the bandwidth must be positive and finite as Float64, got $bandwidth"
+        ),
+    )
+    return h
 end
 
 function _bandwidth(U, bandwidth::Symbol, what)
@@ -454,13 +475,21 @@ function _bandwidth(U, bandwidth::Symbol, what)
     return h
 end
 
-# Gaussian kernel estimate of the density of u at u0 with bandwidth h. The NSE is
-# mcse(k)/mean(k) with k the kernel values, scaled by their largest value, which cancels;
-# so do 1/h, 1/√(2π) and the Jacobian.
-function _kde(U::Matrix{Float64}, u0, h)
+# Log kernel values and the log of the Gaussian kernel estimate of the density of u at u0
+# with bandwidth h.
+function _kde_logk(U::Matrix{Float64}, u0, h)
     lk = @. -((U - u0) / h)^2 / 2
+    return lk, logsumexp(lk) - log(length(lk)) - log(h) - log(2π) / 2
+end
+
+_kde_logf(U, u0, h) = last(_kde_logk(U, u0, h))
+
+# The kernel estimate with its NSE, Kish number and the distance of u0 from the nearest
+# draw in bandwidths. The NSE is mcse(k)/mean(k) with k the kernel values, scaled by their
+# largest value, which cancels; so do 1/h, 1/√(2π) and the Jacobian.
+function _kde(U::Matrix{Float64}, u0, h)
+    lk, logf = _kde_logk(U, u0, h)
     lmax = maximum(lk)
-    logf = logsumexp(lk) - log(length(lk)) - log(h) - log(2π) / 2
     k = exp.(lk .- lmax)
     kish = sum(k)^2 / sum(abs2, k)
     se = if allequal(k)

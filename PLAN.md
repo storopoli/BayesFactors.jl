@@ -21,6 +21,7 @@ One pull request each, in this order.
 - [x] 7. Docs and README usage
 - [x] 8. Textbook data sets in the R fixtures (section 7)
 - [x] 9. Cross-check of the evidence layer against R's bridgesampling (section 7)
+- [x] 10. Review fixes: evidence layer, comparison layer and Savage-Dickey
 - [x] 12. Review fixes: Turing extension
 - [ ] 13. Release: delete this file, check the registration list in section 8
 
@@ -163,7 +164,8 @@ from its own chains and its own proposal draws. The docstrings say so.
   `AbstractEvidence`, `LogEvidence` and `BridgeEstimate`.
 - Bayes factor: `log BF₁₂ = ℓ̂₁ − ℓ̂₂` with `nse = √(nse₁² + nse₂²)`. A failed estimate
   (`NaN`) is an `ArgumentError` that carries the `failure` of a `BridgeEstimate`; so is an
-  NSE that is `NaN` and a log evidence of `+Inf`. `−Inf` is allowed (log BF `±Inf`), but
+  NSE that is `NaN` or infinite and a log evidence of `+Inf`. `LogEvidence` and
+  `BayesFactor` refuse an infinite NSE. `−Inf` is allowed (log BF `±Inf`), but
   both `−Inf` is an error.
 - `show` prints the log Bayes factor ± NSE (rounded as for the log evidence) and the Bayes
   factor with the interval `exp(log BF ± 1.96·nse)`, labelled `95% numerical error`, to
@@ -172,8 +174,12 @@ from its own chains and its own proposal draws. The docstrings say so.
   −1e5. With `nse = 0` there is no interval; `abserr > 0` adds a `deterministic error` line,
   and the log BF is printed to the digits that `abserr` resolves, at most 6 significant
   digits, or 2 decimals when the integer part has more than 4 digits (milestone 7).
-- Model probabilities: `pₖ = softmax(ℓ̂ₖ + log πₖ)` in log space, so shifts of ±1e5 change
-  nothing. First-order delta method, `Var(pₖ) = pₖ² [(1 − pₖ)² nseₖ² + Σ_{j≠k} pⱼ² nseⱼ²]`:
+- Model probabilities: `pₖ = softmax(ℓ̂ₖ + log πₖ)` in log space, with the `ℓ̂ₖ` centred at
+  their maximum before `log πₖ` is added, so shifts of ±1e5 change nothing and equal log
+  evidences of −1e20 keep the prior odds. The prior weights are normalised without
+  overflow, and `log πₖ` comes from the log weights when `πₖ` would underflow. The standard
+  errors use a scaled norm, so their squares cannot underflow.
+  First-order delta method, `Var(pₖ) = pₖ² [(1 − pₖ)² nseₖ² + Σ_{j≠k} pⱼ² nseⱼ²]`:
   checked by differentiating `softmax` (`∂pₖ/∂xⱼ = pₖ(δₖⱼ − pⱼ)`) and by simulation, where
   NSEs of 0.05 to 0.15 give the simulated standard deviations to 2%; with one NSE of 0.8 the
   formula overstates them by 13% **[O]**. `1 − pₖ` is summed from the other probabilities.
@@ -251,18 +257,22 @@ From Meng and Wong (1996), Gronau et al. (2017) and Frühwirth-Schnatter (2004).
 2. **Proposal.** Multivariate normal with the mean and covariance of the fitting draws, through
    a Cholesky factor; sampling and log density written by hand. Checks, and what each failure
    does:
-   - Fewer than 2 fitting draws, or a parameter with zero variance in them: error. A parameter
-     constant over all draws, or over the draws that go into the estimator, is an error before
-     that.
+   - Fewer than 2 fitting draws, a parameter that is constant in them (checked on the
+     values, since the computed variance of a constant column can be positive), or a mean or
+     variance that is not finite: error. A parameter constant over all draws, or over the
+     draws that go into the estimator, is an error before that.
    - No more fitting draws than parameters: the diagonal, directly. A ridge on a rank-deficient
      estimate leaves directions with almost no variance, which ruins the overlap.
    - The condition number of the correlation matrix `R` of the fitting draws above `condlimit`
      (default `1e12`), or no Cholesky factor: a ridge `R + λI`, which is `Σ + λ diag(Σ)`, with
-     `λ` the smallest value that gives condition number `condlimit/10`. The ridge is scaled by
+     `λ` the smallest value that gives condition number `max(condlimit/10, √condlimit)`
+     (`condlimit/10` alone gave no ridge for `condlimit ≤ 10`). The ridge is scaled by
      each parameter's own variance rather than the mean variance, which would swamp parameters
      on small scales. If the ridged matrix still fails, the diagonal.
    - The result records `covariance` (`:full`, `:ridge`, `:diagonal`, `:fixed`), `ridge` and
      `cond`, and a fallback fires the `:proposal` flag.
+   - A fixed covariance is converted to `Float64`, then checked finite, symmetric entry by
+     entry on the correlation scale (`|Σᵢⱼ − Σⱼᵢ| ≤ 1e-10 √(ΣᵢᵢΣⱼⱼ)`) and positive definite.
 
    The limit is a numerical safeguard: the proposal is the normal defined by its own factor,
    so an inaccurate factor costs nothing, while the ridge widens the posterior's thinnest
@@ -301,11 +311,16 @@ From Meng and Wong (1996), Gronau et al. (2017) and Frühwirth-Schnatter (2004).
    - `NaN` or `+Inf` anywhere, or `-Inf` at a posterior draw, is an error with the count.
    - All proposal draws at `-Inf` is a failed estimate.
    - Constant bridge terms give a variance term of exactly 0, decided before any ESS call.
+   - An NSE that is not finite, from an MCSE of `NaN`, is a failed estimate.
+   - `tol` and the threshold keywords are converted to `Float64` and must be finite and ≥ 0.
 7. **NSE.** With `p̂ = q/p̂(y)`, `f₁ = p̂/(s₁p̂ + s₂g)` at proposal draws and
    `f₂ = g/(s₁p̂ + s₂g)` at posterior draws,
    `RE² = Var(f₁)/(N₂ mean(f₁)²) + (mcse(f₂; kind = mean)/mean(f₂))²` and `nse = √RE²`.
    `mcse` runs on the `(draws, chains)` matrix of the `f₂` values, with the same `s₁` as the
-   iteration. The NSE is validated against the spread over replications (section 7), not
+   iteration. Both terms are invariant to scaling all `f₁`, or all `f₂`, so each set is
+   computed in log space and divided by its largest value before exponentiating; otherwise
+   they underflow for a proposal far from the posterior (to `NaN` or a spurious 0 **[O]**).
+   The NSE is validated against the spread over replications (section 7), not
    against another package's error estimate. Checked: this is the first-order relative error of
    the bridge estimator with bridge function `1/(s₁q + s₂rg)`, the two terms independent
    because the proposal draws are independent of the posterior draws. For the iterated
@@ -321,8 +336,8 @@ Detected, with a field in the result, a flag in `flags`, and a warning when `war
 | Proposal fallback | `proposal.covariance` is `:ridge` or `:diagonal` | `condlimit` of `NormalProposal`, `1e12` |
 | Poor overlap | `overlap`, the mean over proposal draws of `2p̂/(p̂ + g)`, an estimate of `∫ 2pg/(p + g) ≤ 1`. It can exceed 1 and is not clamped | `overlap_limit`, 0.01 |
 | A few draws dominating | `max_weight_share`: the largest term's share of the numerator or the denominator sum | `weight_share_limit`, 0.2 |
-| Sensitivity to the evaluation subset | Rerun the iteration per chain with the shared proposal draws (`chain_logevidence`, `chain_nse`); `chain_discrepancy = max_j \|ℓ̂ⱼ − ℓ̂\| / nseⱼ`. Needs two chains. It cannot see symmetric separated modes; a regression test documents that | `chain_discrepancy_limit`, 4 |
-| Chains that disagree | `rhat_max`, the largest rank-normalised split R-hat over parameters, from all draws | `rhat_limit`, 1.05 |
+| Sensitivity to the evaluation subset | Rerun the iteration per chain with the shared proposal draws (`chain_logevidence`, `chain_nse`); `chain_discrepancy = max_j \|ℓ̂ⱼ − ℓ̂\| / nseⱼ`. Needs two chains. It cannot see symmetric separated modes; a regression test documents that. A per-chain estimate or NSE that is not finite makes it `NaN`, which fires with two or more chains | `chain_discrepancy_limit`, 4 |
+| Chains that disagree | `rhat_max`, the largest rank-normalised split R-hat over parameters, from all draws, over those where it is not `NaN`; a `NaN` R-hat fires as well | `rhat_limit`, 1.05 |
 | Integer-valued column | `integer_params`; the extension rejects discrete latent variables | none |
 | Large error | `nse` | `nse_limit`, 0.1 |
 
@@ -535,10 +550,9 @@ For the Turing docs page (milestone 7):
 
 - The method is documented in a "Turing models" section of the `bridgesampling` docstring,
   so the docs build does not load Turing. A Turing page should use plain `julia` blocks, not
-  `@example`, unless Turing is added to `docs/Project.toml`. Open after milestone 12: that
-  section, in `src/bridge.jl`, still says that the keywords are passed on and gives the
-  tolerance as relative `1e-8`; `logdensities` is now an error and the tolerance is capped
-  at `1e-4`. Milestone 12 did not touch `src/`.
+  `@example`, unless Turing is added to `docs/Project.toml`. Milestone 10 updated that
+  section for milestone 12: `logdensities` is an error there and the tolerance is capped
+  at `1e-4`.
 - The README example in section 2 runs as written; both evidences are finite with no flags
   and NSE below 0.02. With one thread `MCMCThreads()` warns that chains run serially. On
   Julia 1.10.14 it gives log evidences −41.785 ± 0.0015 (null) and −42.341 ± 0.0025 (alt),
@@ -639,6 +653,7 @@ prior) and `flags`.
   `lo < θ₀ < hi`, not `insupport`. Interior zero density (a mixture of `Uniform(0, 1)` and
   `Uniform(2, 3)` at 1.5) and infinite density (a mixture with `Beta(0.5, 0.5)` at 0) occur
   and are caught by `logpdf`. Draws on the boundary, as from a censored prior, are an error.
+  The bounds are converted to `Float64` first; a finite bound outside its range is an error.
 - Prior: a `UnivariateDistribution`, so the prior density is exact. Draws are accepted for
   derived quantities, as a vector or a `(draws, chains)` matrix, and then `support` is
   required. Both log densities are estimated, each with its own bandwidth, and their NSEs
@@ -646,8 +661,9 @@ prior) and `flags`.
 - Posterior density at one point: Gaussian kernel on the unconstrained scale (`log(θ − lo)`,
   `log(hi − θ)` or logit for bounded support), times the Jacobian at `θ₀`. Bandwidth
   `h = 0.9·min(sd, IQR/1.34)·n^(−1/5)`, `n` the number of draws; zero (constant draws, or
-  more than half equal) is an error. A positive number overrides it. The kernel sum uses
-  `logsumexp`. `draws` may be a `(draws, chains)` matrix, and each chain needs 10 draws.
+  more than half equal) is an error. A positive number overrides it, converted to `Float64`
+  before it is checked; constant draws are an error whatever the bandwidth. The kernel sum
+  uses `logsumexp`. `draws` may be a `(draws, chains)` matrix, and each chain needs 10 draws.
 - NSE: `mcse(k)/mean(k)` with `kᵢ` the kernel values, on the `(draws, chains)` layout. The
   constants cancel because `mcse` is scale-equivariant: `1/h`, `1/√(2π)`, the factor
   `exp(−max)` applied to avoid underflow, and the Jacobian, which is evaluated at `θ₀` only.
@@ -665,8 +681,13 @@ prior) and `flags`.
   realisation of `sensitivity` is noisy, with standard deviation about 1.3 to 1.6 NSE.
 - Failure: no draw within 4 bandwidths of `θ₀` on the unconstrained scale. The kernel sum is
   then the kernel's own tail, so `logbf` and `nse` are `NaN` with the distance in `failure`.
+  Also a failure: an NSE that is not finite, as when all draws but the middle one of an
+  odd-length chain are equal (MCMCDiagnosticTools drops that draw) **[O]**.
+- The estimates at `h/2` and `2h` compute the log kernel sum only, without the MCSE.
 - Validity, in the docstring: the same likelihood under the restriction; the nuisance prior
-  under M₁ given `θ₀` equal to the prior under M₀; densities finite and positive at `θ₀`.
+  under M₁ given `θ₀` equal to the prior under M₀; densities finite and positive at `θ₀`,
+  and continuous there, since the kernel estimate tends to the mean of the one-sided limits.
+  Continuity is not checked.
 
 Flags, each with a warning when `warn = true` **[O]**, from 200 replications per case:
 

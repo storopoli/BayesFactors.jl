@@ -45,6 +45,11 @@ const STDNORMAL = Gaussian([0.0], LowerTriangular(fill(1.0, 1, 1)), 0.0)
             StableRNG(38), t, θ
         )
         @test :proposal in e.flags
+        # No condition number was computed, and none is printed.
+        @test_logs (
+            :warn,
+            r"^the proposal used the diagonal fallback \(15 fitting draws for 20 parameters\)$",
+        ) match_mode = :any bridgesampling(StableRNG(38), t, θ)
         θ = chains(StableRNG(37), t, 100, 1)
         e = bridgesampling(StableRNG(38), t, θ; warn=false)
         @test e.proposal.covariance === :full
@@ -111,6 +116,40 @@ const STDNORMAL = Gaussian([0.0], LowerTriangular(fill(1.0, 1, 1)), 0.0)
             warn=false,
         )
         @test :chain_discrepancy in e.flags && :rhat in e.flags
+    end
+
+    @testset "Undefined values fire their flags" begin
+        # R-hat: the first parameter alternates between −0.5 and 0.5, so its folded draws
+        # are constant and its R-hat is NaN; the second is shifted by 10 in the second
+        # chain, far above the limit. The proposal equals the target, so every bridge term
+        # is equal and the other diagnostics are quiet.
+        θ = Array{Float64}(undef, 1000, 2, 2)
+        θ[:, :, 1] .= repeat([-0.5, 0.5], 500)
+        θ[:, :, 2] .= randn(StableRNG(49), 1000, 2) .+ [0.0 10.0]
+        t = Gaussian([0.0, 0.0], LowerTriangular(Matrix(1.0I, 2, 2)), 0.0)
+        g = NormalProposal([0.0, 0.0], Matrix(1.0I, 2, 2))
+        r = BayesFactors.MCMCDiagnosticTools.rhat(θ; kind=:rank)
+        @test isnan(r[1]) && r[2] > 1.5
+        e = @test_logs (:warn, r"R-hat is undefined \(NaN\) for parameter\(s\) \[1\]") bridgesampling(
+            StableRNG(50), t, θ; proposal=g
+        )
+        @test e.flags == [:rhat]
+        @test e.rhat_max == r[2]
+        # Without the shift, the undefined R-hat alone still fires.
+        θ[:, :, 2] .= randn(StableRNG(49), 1000, 2)
+        e = bridgesampling(StableRNG(50), t, θ; proposal=g, warn=false)
+        @test e.flags == [:rhat] && e.rhat_max < 1.05
+        # Chain discrepancy: as in `bridge.jl`, a target that differs from the proposal at
+        # one draw per chain. At the middle draw of the first chain its MCSE, hence its NSE,
+        # is NaN; the pooled NSE is finite.
+        θ = randn(StableRNG(51), 21, 2, 1)
+        g = NormalProposal([0.0], fill(1.0, 1, 1))
+        e = @test_logs (:warn, r"per-chain estimates could not be compared") bridgesampling(
+            StableRNG(52), Spiked([θ[11, 1, 1], θ[3, 2, 1]]), θ; proposal=g
+        )
+        @test isfinite(logevidence(e)) && isfinite(nse(e))
+        @test isnan(e.chain_nse[1]) && isnan(e.chain_discrepancy)
+        @test e.flags == [:chain_discrepancy]
     end
 
     @testset "Integer-valued parameter" begin
