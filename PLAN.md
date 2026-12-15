@@ -4,8 +4,8 @@ This file tracks the work up to the first release. Each pull request updates it,
 last pull request before the release deletes it.
 
 Nothing below has been run in Julia yet unless a milestone is ticked. Statements about other
-packages are marked **[R]** when read from source at the named tag (file and line given) and
-**[A]** when assumed.
+packages are marked **[R]** when read from source at the named tag (file and line given),
+**[O]** when observed by running the named versions, and **[A]** when assumed.
 
 ## Milestones
 
@@ -13,7 +13,7 @@ One pull request each, in this order.
 
 - [x] 0. Repository: licences, README, AGENTS.md, this file
 - [x] 1. Package skeleton: `Project.toml`, module, test environments, Aqua, formatter, CI, docs scaffold
-- [ ] 2. Spike: chain to unconstrained draws to evidence on three conjugate Turing models (section 4)
+- [x] 2. Spike: chain to unconstrained draws to evidence on three conjugate Turing models (section 4)
 - [ ] 3. Evidence layer: proposal, iteration, NSE, diagnostics (section 3)
 - [ ] 4. Turing extension and extraction suite (section 4)
 - [ ] 5. Comparison layer: `bayesfactor`, `posterior_probabilities`, Savage-Dickey (sections 2, 5)
@@ -218,7 +218,8 @@ different or differently transformed data.
 
 ## 4. Turing extension and the spike
 
-Read at DynamicPPL v0.42.14 and FlexiChains v0.6.46. Not yet run.
+Read at DynamicPPL v0.42.14 and FlexiChains v0.6.46. Run as written in the spike with Turing
+0.49.1, DynamicPPL 0.42.14, FlexiChains 0.6.46 and Julia 1.10.14 **[O]**.
 
 ```julia
 # layout from the first draw: no prior draw, no use of the global RNG
@@ -255,18 +256,45 @@ bridgesampling(rng, ldf, θ; logdensities = lp, kwargs...)
 
 What the design depends on:
 
-- The fallback must be `nothing`. The default, `InitFromPrior()` (L286), silently draws any
-  variable missing from the chain from its prior.
+- The fallback must be `nothing`. Then a variable missing from the chain throws `Variable z
+  not found in chain and no fallback strategy provided.` The default, `InitFromPrior()`
+  (L286), draws it from its prior without a message, and the `LogDensityFunction` gains a
+  dimension **[O]**.
 - FlexiChains' own `reevaluate` cannot be used. It hard-codes `UnlinkAll()` (L424), so
   `logjoint(model, chain)` gives constrained-space densities without the Jacobian.
 - `get_vector_params` returns the accumulator's own buffer and `reset` keeps it
-  (`vector_params.jl` L89-92, L140), so each row is copied.
-- The stored `logjoint` gives a partial check that the model and data match the chain. How
-  FlexiChains exposes that statistic is **[A]**.
+  (`vector_params.jl` L89-92, L140), so each row is copied. Observed: two calls return the
+  same object and the second overwrites the first **[O]**.
+- The stored `logjoint` gives a partial check that the model and data match the chain.
+  Turing stores it under the key `FlexiChains.Extra(:logjoint)` (not exported);
+  `chain[Extra(:logjoint)]` and `chain[:logjoint]` return an iterations × chains `DimArray`
+  **[O]**. `getlogjoint(vi)` from the loop above equals it exactly; with one data point
+  changed, every draw differs **[O]**.
+- Discrete latent variables: `values(get_priors(v0))` gives each prior, built at the first
+  draw; `d isa Distribution{<:Any,Discrete}` finds a `Poisson` latent **[O]**.
+- `LogDensityFunction(model, getlogjoint_internal, LinkAll())` gives the same dimension and
+  the same log density at every draw, but evaluates the model once with `InitFromPrior()` and
+  the global RNG (`src/logdensityfunction.jl` L377-391). Keep the first-draw construction.
+- Every DynamicPPL name in the code above is exported by DynamicPPL 0.42.14. Turing re-exports
+  only `InitFromParams` and `LogDensityFunction`. `using DynamicPPL` clashes with `Base.split`
+  (`src/DynamicPPL.jl` L81), so the extension imports names explicitly **[O]**.
+- Cost: the loop takes about 0.2 s for 8000 draws of a two-parameter model after compilation,
+  0.9 s on the first call **[O]**.
 - Models that need thread-safe evaluation are rejected in v0.1 with a clear error.
 
 `using Turing, BayesFactors` loads the extension, because Turing 0.49.1 hard-depends on both
-packages **[R: Turing v0.49.1 Project.toml]**.
+packages **[R: Turing v0.49.1 Project.toml]**. Observed with a stand-in package whose extension
+has the same two triggers, in an environment whose only other dependency is Turing: the
+extension loads, while `using DynamicPPL` and `using FlexiChains` fail ("not found in current
+path"); both are reachable as `Turing.DynamicPPL` and `Turing.FlexiChains` **[O]**. So
+`test/turing/Project.toml` lists DynamicPPL and FlexiChains as dependencies if the tests name
+them.
+
+Turing test models that put a Beta-distributed probability into `Binomial(n, p)` need
+`Binomial(n, p; check_args = false)`. Without it NUTS threw a `DomainError` on each of five
+seeds: a linked `p` saturates to 1.0 as a ForwardDiff `Dual` with a non-zero partial, for which
+`p <= one(p)` is `false`, and the argument check throws. The density is unchanged
+**[O: ForwardDiff 1.5.1, Distributions 0.25.136, Bijectors 0.16.6]**.
 
 FlexiChains 0.6 and 0.7:
 
@@ -283,27 +311,25 @@ FlexiChains 0.6 and 0.7:
 
 ### Spike (milestone 2)
 
-Turing 0.49.1. Models: Beta-binomial (logit link), Gamma-Poisson (log link), normal with
-unknown mean and variance. Four chains of 2000 draws. Pass criteria:
+`spike/`, deleted in milestone 4. Turing 0.49.1, NUTS, four chains of 2000 draws after
+warm-up; a throwaway bridge sampler without NSE and with `s₁ = N₁/(N₁ + N₂)`. Each exact log
+evidence agrees with quadrature of likelihood times prior to 2e-14. All criteria pass **[O]**:
 
-1. `logdensity(ldf, θ[i, j, :]) ≈ lp[i, j]` to 1e-8 for every draw, checked after the whole
-   array is filled.
-2. `|log p̂(y) − exact| ≤ 0.05` for all three models, with a throwaway bridge sampler. The
-   constrained models fail this if the Jacobian sign or the linking is wrong.
-3. Rows of `θ` differ, and their inverse link equals the chain's stored values.
-4. A model with a variable absent from the chain throws.
-5. The recomputed `logjoint` equals the chain's stored `logjoint`, and changing one data
-   point makes it differ.
+| Criterion | Beta-binomial | Gamma-Poisson | Normal, unknown mean and variance |
+|-----------|---------------|---------------|-----------------------------------|
+| 1. max `\|logdensity(ldf, θ[i, j, :]) − lp[i, j]\|`, every draw, after filling (≤ 1e-8) | 8.0e-15 | 0 | 0 |
+| 2. `\|log p̂(y) − exact\|` (≤ 0.05) | 0.0011 | 0.00042 | 0.0038 |
+| 3. distinct rows = distinct chain draws; max relative error of the inverse link | 6757; 1.1e-16 | 7039; 0 | 7064; 0 |
+| 4. variable absent from the chain throws | yes | | |
+| 5. max `\|getlogjoint(vi) − stored\|`; draws that differ after changing one data point | 0; 100% | 0; 100% | 0; 100% |
 
-Also run `AutoMerge.meets_distance_check("BayesFactors", …)` from RegistryCI.
+Criterion 4 was run on the Beta-binomial with an added `z ~ Normal(0, 1)`. The fallbacks F1
+(`to_vector_params(get_vector_values(vi), ldf)`) and F2 (`InitFromParams` on
+`FlexiChains.parameters_at(chain; iter = i, chain = j)`) were not needed and not run.
 
-If the spike fails, in order:
-
-- F1: build the vector with `to_vector_params(get_vector_values(vi), ldf)` **[R:
-  logdensityfunction.jl L691-695]**.
-- F2: use `InitFromParams(FlexiChains.parameters_at(chain; iter = i, chain = j), nothing)`
-  **[R: FlexiChains v0.6.46 ext L349-353, L382]**.
-- F3: stop and ask the owner.
+Registry name: AutoMerge is now a package of its own. With AutoMerge 2.0.0,
+`meets_name_match_check` and `meets_distance_check` pass for `BayesFactors` against General
+(registry tree `ab0d30c9`) **[O]**.
 
 ### Extraction suite (milestone 4)
 
