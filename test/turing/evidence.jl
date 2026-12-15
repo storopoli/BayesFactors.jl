@@ -1,5 +1,5 @@
-# End to end: NUTS chains of conjugate models, against their exact log evidence. The models
-# and closed forms are those of the milestone 2 spike; the regression is the core tests'.
+# End to end: NUTS chains of conjugate models, against their exact log evidence. The
+# regression is the one in the core tests.
 
 # Beta-binomial: p ~ Beta(a, b), y ~ Binomial(n, p).
 # `check_args = false`: with ForwardDiff, a linked p that saturates to 1.0 is a Dual for
@@ -116,8 +116,8 @@ end
     end
 end
 
-# The end-to-end example in PLAN.md section 2, as written. The Turing models page of the
-# manual (docs/src/turing.md) shows this code and its output: keep the two identical.
+# The end-to-end example of the README, as written. The Turing models page of the manual
+# (docs/src/turing.md) shows this code and its output: keep the two identical.
 @model function null(y)
     σ ~ Exponential(1)
     for i in eachindex(y)

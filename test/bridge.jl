@@ -209,8 +209,8 @@ end
 end
 
 @testset "Iteration map" begin
-    # PLAN.md section 3, step 5: F′(ρ) lies in (−1, 1), so F(ρ) − ρ is strictly decreasing
-    # with one root. Checked here in linear space with BigFloat, independently of the
+    # The Method page of the manual: F′(ρ) lies in (−1, 1), so F(ρ) − ρ is strictly
+    # decreasing with one root. Checked here in linear space with BigFloat, independently of the
     # log-space code, on the un-centred scale ρ = log r.
     t = MvT([0.0, 0.0, 0.0], random_scale(StableRNG(14), 3), 5, 0.0)
     θ = chains(StableRNG(15), t, 200, 4)
