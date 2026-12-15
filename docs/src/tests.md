@@ -141,9 +141,9 @@ Errors are `ArgumentError`s that say what is wrong, except where the table says 
 | `rscale` that is not positive and finite | error |
 | counts (`n1`, `n2`, `y`, `n`) that are not of an integer type, such as `10.0` | error |
 
-Constant data are detected with `allequal`, not with a zero standard deviation:
-`fill(0.1, 3)` has a computed standard deviation of about ``10^{-17}``, not 0, and would
-give a t statistic of order ``10^{16}``. A quadrature that fails to reach its tolerance
+Constant data are detected with `allequal`. A test for a zero standard deviation would
+miss `fill(0.1, 3)`, whose computed standard deviation is about ``10^{-17}``, and the t
+statistic would be of order ``10^{16}``. A quadrature that fails to reach its tolerance
 throws an `ErrorException` instead of returning a number.
 
 ```@meta

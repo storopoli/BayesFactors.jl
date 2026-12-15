@@ -63,8 +63,9 @@ error, with the autocorrelation of the chains taken into account. The smoothing 
 from the bandwidth: the expected kernel estimate is the density convolved with the kernel,
 which lowers peaks and raises troughs. The result reports `sensitivity`, the change in the
 log density estimate from bandwidth ``h/2`` to ``2h``. Since the bias grows as ``h^2``, the
-bias of the log density estimate at ``h`` is about ``-\mathrm{sensitivity}/3.75``. It also reports `kish`, the
-effective number of draws under the kernel; the NSE understates the error when it is small.
+bias of the log density estimate at ``h`` is about ``-\mathrm{sensitivity}/3.75``. It also
+reports `kish`, the effective number of draws under the kernel; the NSE understates the
+error when it is small.
 The [Diagnostics](diagnostics.md) page gives the flags built on these.
 
 ## A worked example
@@ -100,9 +101,10 @@ sd = savagedickey(draws, Normal(0, 1), 0.0)
 ```
 
 The printout gives the log Bayes factor with its NSE, then the two log densities at
-``\theta_0``, the prior's exact value and the posterior's estimate. The last two lines describe the
-kernel estimate: the number of draws, the scale, the bandwidth, the effective number of
-draws under the kernel and the change in the log density between ``h/2`` and ``2h``.
+``\theta_0``, the prior's exact value and the posterior's estimate. The last two lines
+describe the kernel estimate: the number of draws, the scale, the bandwidth, the effective
+number of draws under the kernel and the change in the log density between ``h/2`` and
+``2h``.
 
 With prior draws in place of the prior, both densities are estimated and the NSE grows:
 

@@ -12,7 +12,7 @@ output below was produced by running it with Julia 1.10.14, Turing 0.49.1, Dynam
 
 ## Two models for one data set
 
-Thirty observations with unknown standard deviation. The null model fixes their mean at 0;
+The data are thirty observations with unknown standard deviation. The null model fixes their mean at 0;
 the alternative gives the mean a standard normal prior. Both give ``\sigma`` the same
 ``\mathrm{Exponential}(1)`` prior.
 

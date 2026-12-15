@@ -168,8 +168,8 @@ of draws under the kernel.
 
 ## Default tests
 
-Each Bayes factor is the log of a one-dimensional integral ``\int \exp f(u)\, du`` over
-the real line. The package locates the highest mode ``m`` of ``f``, rescales by ``s = 1 /
+Each log Bayes factor is the log of a one-dimensional integral ``\int \exp f(u)\, du``
+over the real line, plus terms in closed form. The package locates the highest mode ``m`` of ``f``, rescales by ``s = 1 /
 \sqrt{-f''(m)}``, places a breakpoint at every local maximum, and integrates
 ``\exp(f - f(m))`` by adaptive Gauss-Kronrod quadrature (QuadGK) with relative tolerance
 ``10^{-12}``. The reported `abserr` is the quadrature's estimate of its relative error,

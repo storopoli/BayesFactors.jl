@@ -28,9 +28,9 @@ A failed estimate has only the `:failed` flag. The others are checked in the ord
 table.
 
 `:failed` means that the log density was `-Inf` at every proposal draw, or that the
-iteration produced a value that is not finite; `failure` says which. The first means that
-every proposal draw fell where the log density is `-Inf`, as for a fixed proposal outside
-the support, or a posterior squeezed against a bound on an untransformed scale.
+iteration produced a value that is not finite; `failure` says which. The first happens
+with a fixed proposal outside the support, or with a posterior squeezed against a bound on
+an untransformed scale.
 
 `:convergence` points to a numerical problem. In exact arithmetic the iteration converges
 from any starting point (see [Method](method.md)), and the bisection fallback locates the
