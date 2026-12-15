@@ -35,10 +35,14 @@ using FlexiChains: FlexiChains, FlexiChain
 using LogDensityProblems: LogDensityProblems
 using Random: Random, AbstractRNG
 
-# Relative tolerance for comparing log densities that should agree to rounding: the
-# recomputed constrained log joint against the chain's stored `logjoint`, and the
-# `LogDensityFunction` against the values recorded while extracting.
+# Tolerance for comparing log densities that should agree to rounding: the recomputed
+# constrained log joint against the chain's stored `logjoint`, and the
+# `LogDensityFunction` against the values recorded while extracting. Relative `RTOL`,
+# capped at `ATOL_MAX` log units, so that a large log joint (many observations, or a
+# constant added with `@addlogprob!`) cannot hide a discrepancy of whole log units.
 const RTOL = 1e-8
+const ATOL_MAX = 1e-4
+_tolerance(s) = min(RTOL * max(1, abs(s)), ATOL_MAX)
 
 # Draws on which the `LogDensityFunction` is compared with the recorded log densities.
 const NSPOT = 10
@@ -50,6 +54,7 @@ end
 function BayesFactors.bridgesampling(
     rng::AbstractRNG, model::Model, chain::FlexiChain{<:VarName}; kwargs...
 )
+    _reject_logdensities(kwargs)
     (; ldf, checked, θ, lp) = _extract(model, chain)
     _spot_check(ldf, θ, lp)
     return bridgesampling(rng, checked, θ; logdensities=lp, kwargs...)
@@ -62,11 +67,29 @@ if !(FlexiChains.VNChain <: FlexiChain{<:VarName})
     function BayesFactors.bridgesampling(
         rng::AbstractRNG, model::Model, chain::FlexiChains.VNChain; kwargs...
     )
+        _reject_logdensities(kwargs)
         return bridgesampling(rng, model, FlexiChains.downgrade(chain); kwargs...)
     end
 end
 
+# The keywords are passed on to the core method, after `logdensities = lp`; a caller's
+# `logdensities` would replace the recomputed values after every check has run.
+function _reject_logdensities(kwargs)
+    haskey(kwargs, :logdensities) && throw(
+        ArgumentError(
+            "bridgesampling(model, chain) does not accept the keyword `logdensities`. " *
+            "It recomputes the log density of every draw on the unconstrained scale, " *
+            "log-Jacobian included; the `logjoint` stored in the chain is on the " *
+            "constrained scale without the log-Jacobian, and would give a wrong log " *
+            "evidence. Leave the keyword out, or call bridgesampling(ℓ, draws; " *
+            "logdensities) with a log density and unconstrained draws.",
+        ),
+    )
+    return nothing
+end
+
 function BayesFactors.bridgesampling(rng::AbstractRNG, model::Model, chain; kwargs...)
+    _reject_logdensities(kwargs)
     return throw(
         ArgumentError(
             "bridgesampling(model, chain) needs a FlexiChains chain keyed by VarName, " *
@@ -144,12 +167,15 @@ _hasmissing(x::AbstractArray) = any(_hasmissing, x)
 # A FlexiChain stores its values as `Matrix{<:Any}`, so their type is not inferred, and the
 # rest of the model then runs with dynamic dispatch: about 12 times slower on a model with
 # 300 observations in a loop. A type inferred from the distribution alone restores
-# inference for continuous scalars and vectors; other values pass through unchanged.
-_valuetype(d::Distributions.ContinuousUnivariateDistribution) = float(eltype(d))
+# inference for continuous scalars and vectors; other values pass through unchanged. The
+# type is at least `Float64`: a prior with `Float32` parameters must not round the chain's
+# `Float64` draws.
+_valuetype(d::Distributions.ContinuousUnivariateDistribution) = _floattype(d)
 function _valuetype(d::Distributions.ContinuousMultivariateDistribution)
-    return Vector{float(eltype(d))}
+    return Vector{_floattype(d)}
 end
 _valuetype(::Distributions.Distribution) = Any
+_floattype(d) = promote_type(Float64, float(eltype(d)))
 
 function _extract(model::Model, chain::FlexiChain)
     requires_threadsafe(model) && throw(
@@ -161,6 +187,12 @@ function _extract(model::Model, chain::FlexiChain)
         ),
     )
     niters, nchains = size(chain)
+    niters > 0 && nchains > 0 || throw(
+        ArgumentError(
+            "the chain has no draws ($niters iterations in $nchains chains); " *
+            "bridgesampling needs posterior draws.",
+        ),
+    )
 
     # Layout, priors and variable names from the first draw. No draw from the prior and
     # no use of the global RNG.
@@ -182,7 +214,8 @@ function _extract(model::Model, chain::FlexiChain)
     )
 
     # Variables in the chain that the model does not have, `:=` quantities included.
-    names = collect(keys(get_raw_values(v0)))
+    raw = get_raw_values(v0)
+    names = collect(keys(raw))
     extra = [
         vn for vn in FlexiChains.parameters(chain) if
         !any(m -> subsumes(vn, m) || subsumes(m, vn), names)
@@ -195,6 +228,7 @@ function _extract(model::Model, chain::FlexiChain)
             "bridgesampling does not support.",
         ),
     )
+    _check_sizes(chain, raw, collect(keys(get_priors(v0))))
 
     ldf = LogDensityFunction(model, getlogjoint_internal, v0)
     d = LogDensityProblems.dimension(ldf)
@@ -220,7 +254,7 @@ function _extract(model::Model, chain::FlexiChain)
         s === missing && continue
         r = getlogjoint(vi)
         δ = abs(r - s)
-        if !(δ <= RTOL * max(1, abs(s)))
+        if !(δ <= _tolerance(s))
             mismatch += 1
             (isnan(δ) || δ > worst[1]) && (worst = (δ, i, j, r, s))
         end
@@ -237,11 +271,61 @@ function _extract(model::Model, chain::FlexiChain)
     return (; ldf, checked, θ, lp)
 end
 
+# The chain's stored `logjoint`, or `nothing`. A stored value that is not finite cannot be
+# compared (`Inf <= Inf` holds) and no posterior draw has one: an error.
 function _stored_logjoint(chain::FlexiChain)
     key = FlexiChains.Extra(:logjoint)
     haskey(chain, key) || return nothing
-    return parent(chain[key])
+    stored = parent(chain[key])
+    for j in axes(stored, 2), i in axes(stored, 1)
+        s = stored[i, j]
+        if s !== missing && !isfinite(s)
+            throw(
+                ArgumentError(
+                    "the chain stores the `logjoint` $s at draw $i of chain $j. A draw of " *
+                    "the posterior has a finite log joint, so the stored log " *
+                    "probabilities are invalid.",
+                ),
+            )
+        end
+    end
+    return stored
 end
+
+# A chain key that subsumes parameters of the model (`x` for `x[1]` and `x[2]`) must hold
+# as many values as the model reads through it, at every draw. Otherwise the model ignores
+# the rest (a chain with a two-element `x` for a model that uses only `x[1]`), or the size
+# of a variable changes between draws. `params` are the model's tilde variables at the
+# first draw, `raw` their values. Values other than real numbers and real arrays (a
+# `Cholesky`) are not checked.
+function _check_sizes(chain, raw, params)
+    for vn in FlexiChains.parameters(chain)
+        used = filter(m -> subsumes(vn, m), params)
+        isempty(used) && continue
+        counts = map(m -> _nvalues(raw[m]), used)
+        any(isnothing, counts) && continue
+        expected = sum(counts)
+        vals = parent(chain[FlexiChains.Parameter(vn)])
+        for j in axes(vals, 2), i in axes(vals, 1)
+            n = _nvalues(vals[i, j])
+            (n === nothing || n == expected) && continue
+            throw(
+                ArgumentError(
+                    "the chain stores $n values for `$vn` at draw $i of chain $j, and the " *
+                    "model reads $expected at the first draw ($(join(used, ", "))). " *
+                    "Either the chain was not sampled from this model, or the size of a " *
+                    "variable depends on the parameter values, which bridgesampling does " *
+                    "not support.",
+                ),
+            )
+        end
+    end
+    return nothing
+end
+
+_nvalues(::Real) = 1
+_nvalues(x::AbstractArray) = eltype(x) <: Union{Missing,Real} ? length(x) : nothing
+_nvalues(_) = nothing
 
 # Errors that mean the model has other variables, or other sizes, than at the draw the
 # `LogDensityFunction` was built from. `at` is `(iter, chain)`, or `nothing` for a proposal
@@ -250,10 +334,31 @@ function _evaluate(model, vi0, strategy, at)
     _, vi = try
         init!!(model, vi0, strategy, LinkAll())
     catch e
-        e isa KeyError && e.key isa VarName || rethrow()
-        throw(_structure_error("the model has the variable `$(e.key)` $(_where(at))"))
+        if e isa KeyError && e.key isa VarName
+            throw(_structure_error("the model has the variable `$(e.key)` $(_where(at))"))
+        elseif e isa DimensionMismatch
+            throw(_size_error(e, at))
+        end
+        rethrow()
     end
     return vi
+end
+
+# A distribution of the model that does not fit the size of a value: at a posterior draw,
+# whose sizes `_check_sizes` found the same at every draw, the value in the chain; at a
+# proposal draw, a distribution whose size depends on the parameter values.
+function _size_error(e::DimensionMismatch, at::Tuple)
+    return ArgumentError(
+        "a value in the chain $(_where(at)) does not have the size that the model " *
+        "expects ($(e.msg)): either the chain was not sampled from this model, or the " *
+        "size of a variable depends on the parameter values, which bridgesampling does " *
+        "not support.",
+    )
+end
+function _size_error(e::DimensionMismatch, ::Nothing)
+    return _structure_error(
+        "a variable of the model has another size $(_where(nothing)) ($(e.msg))"
+    )
 end
 
 function _vector_params(vi, at)
@@ -303,7 +408,7 @@ function _spot_check(ldf, θ, lp)
         i, j = Tuple(CartesianIndices((n, m))[k])
         a = LogDensityProblems.logdensity(ldf, θ[i, j, :])
         b = lp[i, j]
-        abs(a - b) <= RTOL * max(1, abs(b)) || throw(
+        abs(a - b) <= _tolerance(b) || throw(
             ArgumentError(
                 "the log density of the model at draw $i of chain $j is $a when " *
                 "evaluated from the unconstrained draw and $b when read from the chain. " *
