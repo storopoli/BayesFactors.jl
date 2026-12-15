@@ -18,7 +18,7 @@ One pull request each, in this order.
 - [x] 4. Turing extension and extraction suite (section 4)
 - [x] 5. Comparison layer: `bayesfactor`, `posterior_probabilities`, Savage-Dickey (sections 2, 5)
 - [x] 6. Default tests: t, proportion, correlation, with R fixtures (section 6)
-- [ ] 7. Docs and README usage
+- [x] 7. Docs and README usage
 - [ ] 8. Release: delete this file, check the registration list in section 8
 
 After the release, in other repositories: a companion script and a lecture section for
@@ -166,7 +166,9 @@ from its own chains and its own proposal draws. The docstrings say so.
   factor with the interval `exp(log BF ± 1.96·nse)`, labelled `95% numerical error`, to
   enough digits to show the error. Beyond `|log BF| = 700` it prints a power of ten,
   mantissa and exponent from `log BF / log 10`, checked against `BigFloat` at ±5000, 800 and
-  −1e5. With `nse = 0` there is no interval; `abserr > 0` adds a `deterministic error` line.
+  −1e5. With `nse = 0` there is no interval; `abserr > 0` adds a `deterministic error` line,
+  and the log BF is printed to the digits that `abserr` resolves, at most 6 significant
+  digits, or 2 decimals when the integer part has more than 4 digits (milestone 7).
 - Model probabilities: `pₖ = softmax(ℓ̂ₖ + log πₖ)` in log space, so shifts of ±1e5 change
   nothing. First-order delta method, `Var(pₖ) = pₖ² [(1 − pₖ)² nseₖ² + Σ_{j≠k} pⱼ² nseⱼ²]`:
   checked by differentiating `softmax` (`∂pₖ/∂xⱼ = pₖ(δₖⱼ − pⱼ)`) and by simulation, where
@@ -452,7 +454,8 @@ What the design depends on, each **[O]** unless marked:
   a parameter.
 - Every DynamicPPL name used is exported by DynamicPPL 0.42.14. `using DynamicPPL` clashes
   with `Base.split` (`src/DynamicPPL.jl` L81), so the extension imports names explicitly.
-  Distributions is reached as `DynamicPPL.Distributions`, since it is not a dependency here.
+  Distributions, a dependency of the package since milestone 5, is loaded with
+  `using Distributions: Distributions`.
 - Cost: FlexiChains stores values as `Matrix{<:Any}`, so with `InitFromParams(chain, …)` the
   rest of the model runs with dynamic dispatch. A model with 300 observations in a loop,
   4 × 2000 NUTS draws: the extraction loop took 1.2 s warm (NUTS itself 0.5 s); with a
@@ -511,6 +514,11 @@ For the Turing docs page (milestone 7):
   another type, discrete latent variables and `setthreadsafe` are errors; fixed variables
   have no prior term; `:=` quantities are ignored; thinning and relabelling do not matter;
   `Binomial(n, p; check_args = false)` for a Beta-distributed `p` under NUTS.
+- Done in milestone 7: `docs/src/turing.md` shows the example with static output pasted
+  from a run on Julia 1.10.14, and adds `savagedickey(Array(chain1[@varname(μ)]),
+  Normal(0, 1), 0.0)`, log BF −0.537 ± 0.050 against −0.556 ± 0.003 from bridge sampling.
+  The "README example" test in `test/turing/evidence.jl` runs the same code, Savage-Dickey
+  included; the output is the same with 1 and 4 threads **[O]**.
 
 ### Spike (milestone 2)
 
@@ -906,7 +914,7 @@ BayesFactors.jl/
 ├── test/fixtures/{generate.R,bayesfactor_r.toml}
 ├── test/turing/{Project.toml,runtests.jl,extraction.jl,evidence.jl}
 ├── test/flexichains07/{Project.toml,runtests.jl}
-└── docs/{Project.toml,make.jl,src/{index,evidence,comparison,tests,turing,method,api}.md}
+└── docs/{Project.toml,make.jl,src/{index,bridgesampling,turing,comparison,savagedickey,tests,diagnostics,method,api}.md}
 ```
 
 - Licence: MIT OR Apache-2.0.
