@@ -20,5 +20,6 @@ end
     include("nse.jl")
     include("diagnostics.jl")
     include("comparison.jl")
+    include("defaulttests.jl")
     include("aqua.jl")
 end
