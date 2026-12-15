@@ -35,7 +35,8 @@ jobs:
         shell: julia --color=yes {0}
         run: |
           import CompatHelper
-          CompatHelper.main(; subdirs = ["", "test", "docs"])
+          # test/flexichains07 pins FlexiChains 0.7 on purpose and is left out.
+          CompatHelper.main(; subdirs = ["", "test", "test/turing", "docs"])
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # The deploy key lets CompatHelper's pull requests trigger CI.
