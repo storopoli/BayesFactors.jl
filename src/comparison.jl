@@ -1,0 +1,373 @@
+"""
+    AbstractBayesFactor
+
+Supertype of Bayes factors. A subtype implements [`logbf`](@ref), [`nse`](@ref) and
+`inv`, and has the fields `models`, the names of the two models compared (numerator
+first), and `label`, a description of the comparison (possibly empty).
+"""
+abstract type AbstractBayesFactor end
+
+"""
+    logbf(bf::AbstractBayesFactor) -> Float64
+
+The log Bayes factor: the evidence for the first model in `bf.models` over the second, on
+the natural log scale. `NaN` marks a failed estimate.
+"""
+function logbf end
+
+"""
+    BayesFactor <: AbstractBayesFactor
+
+A log Bayes factor with its errors. [`bayesfactor`](@ref) returns one.
+
+Fields:
+
+- `logbf`: the log Bayes factor of `models[1]` over `models[2]`.
+- `nse`: the numerical standard error of `logbf`, Monte Carlo error only, on the log
+  scale. `0.0` when no Monte Carlo estimate is involved.
+- `abserr`: an estimate of the deterministic error of `logbf` on the log scale, such as the
+  error of a quadrature. It is never added to `nse`.
+- `models`: the names of the two models, numerator first.
+- `label`: what was computed, for example the test and its prior scale. May be empty.
+
+Use [`logbf`](@ref) and [`nse`](@ref) for the first two. `inv(bf)` swaps the models and
+negates the log Bayes factor; the errors are unchanged.
+
+`show` prints the log Bayes factor ± NSE and the Bayes factor with the interval
+`exp(logbf ± 1.96 nse)`, which covers numerical error only. A Bayes factor outside the
+`Float64` range is printed as a power of ten.
+
+# Construction
+
+Estimators in this package build values with
+
+    BayesFactor(logbf; nse = 0.0, abserr = 0.0, models = ("alternative", "null"), label = "")
+
+or the positional form `BayesFactor(logbf, nse, abserr, models, label)`. `logbf` may be
+infinite but not `NaN`; `nse` and `abserr` must be ≥ 0.
+"""
+struct BayesFactor <: AbstractBayesFactor
+    logbf::Float64
+    nse::Float64
+    abserr::Float64
+    models::Tuple{String,String}
+    label::String
+    function BayesFactor(
+        logbf::Real,
+        nse::Real,
+        abserr::Real,
+        models::Tuple{AbstractString,AbstractString},
+        label::AbstractString,
+    )
+        isnan(logbf) && throw(ArgumentError("the log Bayes factor is NaN"))
+        nse >= 0 ||
+            throw(ArgumentError("the numerical standard error must be ≥ 0, got $nse"))
+        abserr >= 0 ||
+            throw(ArgumentError("the deterministic error must be ≥ 0, got $abserr"))
+        return new(
+            Float64(logbf),
+            Float64(nse),
+            Float64(abserr),
+            (String(models[1]), String(models[2])),
+            String(label),
+        )
+    end
+end
+
+function BayesFactor(
+    logbf::Real;
+    nse::Real=0.0,
+    abserr::Real=0.0,
+    models::Tuple{AbstractString,AbstractString}=("alternative", "null"),
+    label::AbstractString="",
+)
+    return BayesFactor(logbf, nse, abserr, models, label)
+end
+
+logbf(bf::BayesFactor) = bf.logbf
+nse(bf::BayesFactor) = bf.nse
+function Base.inv(bf::BayesFactor)
+    return BayesFactor(-bf.logbf, bf.nse, bf.abserr, reverse(bf.models), bf.label)
+end
+
+function Base.show(io::IO, bf::BayesFactor)
+    print(io, "BayesFactor(", bf.logbf, ", nse = ", bf.nse)
+    bf.abserr > 0 && print(io, ", abserr = ", bf.abserr)
+    print(io, ")")
+    return nothing
+end
+
+function Base.show(io::IO, ::MIME"text/plain", bf::BayesFactor)
+    print(io, "BayesFactor: ", _header(bf))
+    _print_bf(io, bf.logbf, bf.nse, bf.abserr)
+    return nothing
+end
+
+function _header(bf)
+    h = string(bf.models[1], " over ", bf.models[2])
+    isempty(bf.label) || (h *= string(" (", bf.label, ")"))
+    return h
+end
+
+# The log BF and BF lines, and the deterministic error when there is one.
+function _print_bf(io, l, se, abserr)
+    print(io, "\n  log BF: ", _logbf_string(l, se, abserr))
+    print(io, "\n  BF:     ", _exp_string(l, _bf_digits(se, abserr)))
+    if se > 0 && isfinite(se) && isfinite(l)
+        lo = _exp_string(l - 1.96 * se, _bf_digits(se, abserr))
+        hi = _exp_string(l + 1.96 * se, _bf_digits(se, abserr))
+        print(io, " (", lo, " to ", hi, ", 95% numerical error)")
+    end
+    abserr > 0 &&
+        print(io, "\n  deterministic error: ", round(abserr; sigdigits=2), " (log scale)")
+    return nothing
+end
+
+function _logbf_string(l, se, abserr)
+    se > 0 && return _value_string(l, se)
+    isfinite(l) || return string(l)
+    if abserr > 0 && isfinite(abserr)
+        digits = floor(Int, log10(abs(l) + eps())) - floor(Int, log10(abserr)) + 2
+        return string(round(l; sigdigits=clamp(digits, 2, 15)))
+    end
+    return string(round(l; sigdigits=10))
+end
+
+# Significant digits for the Bayes factor: enough to show the error, at most 6.
+function _bf_digits(se, abserr)
+    err = max(1.96 * se, abserr)
+    (err > 0 && isfinite(err)) || return 6
+    return clamp(1 - floor(Int, log10(err)), 2, 6)
+end
+
+# exp(x) with `digits` significant digits. Outside the Float64 range, a power of ten:
+# mantissa and exponent from x / log(10), so the value is never lost.
+function _exp_string(x, digits)
+    isnan(x) && return "NaN"
+    x == Inf && return "Inf"
+    x == -Inf && return "0.0"
+    abs(x) < 700 && return string(round(exp(x); sigdigits=digits))
+    e = x / log(10)
+    # Beyond this the fractional part of e, hence the mantissa, is not resolved.
+    abs(e) >= 1e10 && return string("10^", round(e; sigdigits=digits))
+    k = floor(e)
+    m = round(exp10(e - k); sigdigits=min(digits, 4))
+    if m >= 10
+        m = round(m / 10; sigdigits=min(digits, 4))
+        k += 1
+    end
+    return string(m, "e", Int(k))
+end
+
+"""
+    bayesfactor(e1::AbstractEvidence, e2::AbstractEvidence;
+                models = ("first", "second")) -> BayesFactor
+
+The Bayes factor of the model behind `e1` over the model behind `e2`:
+`log BF₁₂ = ℓ̂₁ − ℓ̂₂`, with numerical standard error `√(nse₁² + nse₂²)`.
+
+The error formula assumes that the two estimates are independent, which holds when each
+comes from its own posterior draws and its own proposal draws. Estimates that share
+draws can be correlated, and then the NSE is wrong in either direction.
+
+A failed estimate (log evidence `NaN`) is an error that gives the reason. `models` names
+the two models for printing.
+
+```jldoctest
+julia> bf = bayesfactor(LogEvidence(-10.0, 0.03), LogEvidence(-12.5, 0.04));
+
+julia> logbf(bf), nse(bf)
+(2.5, 0.05)
+```
+"""
+function bayesfactor(
+    e1::AbstractEvidence,
+    e2::AbstractEvidence;
+    models::Tuple{AbstractString,AbstractString}=("first", "second"),
+)
+    _check_evidence(e1, "the first evidence estimate")
+    _check_evidence(e2, "the second evidence estimate")
+    l = logevidence(e1) - logevidence(e2)
+    isnan(l) && throw(
+        ArgumentError(
+            "both log evidences are $(logevidence(e1)); the Bayes factor is undefined"
+        ),
+    )
+    return BayesFactor(l, hypot(nse(e1), nse(e2)), 0.0, models, "")
+end
+
+# The reason an estimate failed, when it records one.
+_failure(::AbstractEvidence) = nothing
+_failure(e::BridgeEstimate) = e.failure
+
+function _check_evidence(e, what)
+    if isnan(logevidence(e))
+        reason = _failure(e)
+        throw(
+            ArgumentError(
+                "$what failed: " * (reason === nothing ? "its log evidence is NaN" : reason)
+            ),
+        )
+    end
+    logevidence(e) == Inf &&
+        throw(ArgumentError("$what has log evidence +Inf, which is not a valid value"))
+    se = nse(e)
+    (se >= 0 && !isnan(se)) ||
+        throw(ArgumentError("$what has numerical standard error $se"))
+    return nothing
+end
+
+"""
+    ModelProbabilities
+
+Posterior model probabilities with their numerical standard errors, the result of
+[`posterior_probabilities`](@ref).
+
+`p[:name]` or `p[i]` gives the posterior probability of a model, by name or by position in
+the order the models were given. `keys(p)` lists the names. The fields are named tuples
+in that order, so `p.nse.name` and `p.nse[i]` both work:
+
+- `probabilities`: posterior probabilities;
+- `nse`: their numerical standard errors, first-order (delta method);
+- `prior`: the prior probabilities, normalised;
+- `logevidence`, `logevidence_nse`: the log evidences and their NSEs that went in.
+"""
+struct ModelProbabilities{T<:NamedTuple}
+    probabilities::T
+    nse::T
+    prior::T
+    logevidence::T
+    logevidence_nse::T
+end
+
+Base.getindex(p::ModelProbabilities, i::Integer) = p.probabilities[i]
+function Base.getindex(p::ModelProbabilities, name::Symbol)
+    haskey(p.probabilities, name) || throw(KeyError(name))
+    return p.probabilities[name]
+end
+Base.keys(p::ModelProbabilities) = keys(p.probabilities)
+Base.length(p::ModelProbabilities) = length(p.probabilities)
+
+function Base.show(io::IO, p::ModelProbabilities)
+    print(io, "ModelProbabilities(", p.probabilities, ")")
+    return nothing
+end
+
+function Base.show(io::IO, ::MIME"text/plain", p::ModelProbabilities)
+    print(io, "ModelProbabilities")
+    width = maximum(k -> textwidth(string(k)), keys(p)) + 1
+    uniform = allequal(values(p.prior))
+    uniform && print(io, " (uniform prior)")
+    for k in keys(p)
+        print(io, "\n  ", rpad(string(k, ":"), width), " ")
+        print(io, _value_string(p.probabilities[k], p.nse[k]))
+        uniform || print(io, ", prior ", round(p.prior[k]; sigdigits=4))
+    end
+    return nothing
+end
+
+"""
+    posterior_probabilities(es::NamedTuple; prior = nothing) -> ModelProbabilities
+
+Posterior model probabilities from log evidences: `pₖ = softmax(ℓ̂ₖ + log πₖ)`, computed in
+log space, so a common shift of every log evidence changes nothing.
+
+`es` maps model names to [`AbstractEvidence`](@ref) values, for example
+`(; alt = e1, null = e0)`. `prior` is `nothing` for equal prior probabilities, a named
+tuple with the same names (in any order), or a vector or tuple in the order of `es`. The
+prior weights must be positive and finite; they are normalised to sum to one, so
+`(; alt = 1, null = 3)` means prior odds 1:3.
+
+The numerical standard errors come from the first-order delta method,
+
+    Var(pₖ) = pₖ² [(1 − pₖ)² nseₖ² + Σ_{j≠k} pⱼ² nseⱼ²],
+
+which assumes independent evidence estimates (each from its own posterior and proposal
+draws) and small NSEs. A warning is emitted when any NSE exceeds 0.5, where the linear
+approximation is poor.
+
+A failed estimate (log evidence `NaN`) is an error that gives the reason. See
+[`ModelProbabilities`](@ref) for access to the result.
+
+```jldoctest
+julia> p = posterior_probabilities((; a = LogEvidence(-1.0), b = LogEvidence(-1.0 - log(3))));
+
+julia> p[:a], p[2]
+(0.75, 0.25)
+```
+"""
+function posterior_probabilities(es::NamedTuple; prior=nothing)
+    isempty(es) && throw(ArgumentError("no models given"))
+    names = keys(es)
+    for k in names
+        es[k] isa AbstractEvidence || throw(
+            ArgumentError(
+                "model $k is a $(typeof(es[k])), not an AbstractEvidence; wrap a number " *
+                "in LogEvidence",
+            ),
+        )
+        _check_evidence(es[k], "the estimate for model $k")
+    end
+    ℓ = Float64[logevidence(e) for e in es]
+    σ = Float64[nse(e) for e in es]
+    w = _prior_weights(prior, names)
+    x = ℓ .+ log.(w)
+    all(==(-Inf), x) && throw(
+        ArgumentError("every model has log evidence -Inf; the probabilities are undefined"),
+    )
+    logp = x .- logsumexp(x)
+    p = exp.(logp)
+    se = map(eachindex(p)) do k
+        rest = 0.0      # 1 − pₖ, summed from the others for accuracy when pₖ ≈ 1
+        others = 0.0
+        for j in eachindex(p)
+            j == k && continue
+            rest += p[j]
+            others += (p[j] * σ[j])^2
+        end
+        return p[k] * sqrt((rest * σ[k])^2 + others)
+    end
+    if any(>(0.5), σ)
+        @warn "an NSE exceeds 0.5 (largest $(round(maximum(σ); sigdigits=2))): the " *
+            "delta-method standard errors of the probabilities are unreliable"
+    end
+    nt(v) = NamedTuple{names}(Tuple(v))
+    return ModelProbabilities(nt(p), nt(se), nt(w), nt(ℓ), nt(σ))
+end
+
+function _prior_weights(::Nothing, names)
+    return fill(1 / length(names), length(names))
+end
+
+function _prior_weights(prior::NamedTuple, names)
+    (length(prior) == length(names) && all(k -> haskey(prior, k), names)) || throw(
+        ArgumentError(
+            "the prior has names $(keys(prior)), the models have names $names; they " *
+            "must be the same",
+        ),
+    )
+    return _prior_weights([prior[k] for k in names], names)
+end
+
+function _prior_weights(prior::Union{AbstractVector,Tuple}, names)
+    length(prior) == length(names) || throw(
+        DimensionMismatch(
+            "the prior has $(length(prior)) weights for $(length(names)) models"
+        ),
+    )
+    all(x -> x isa Real, prior) ||
+        throw(ArgumentError("the prior weights must be real numbers"))
+    w = Float64[x for x in prior]
+    all(x -> isfinite(x) && x > 0, w) ||
+        throw(ArgumentError("the prior weights must be positive and finite, got $w"))
+    return w ./ sum(w)
+end
+
+function _prior_weights(prior, names)
+    return throw(
+        ArgumentError(
+            "`prior` must be nothing, a named tuple, or a vector or tuple of weights, " *
+            "got a $(typeof(prior))",
+        ),
+    )
+end
