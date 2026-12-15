@@ -1,5 +1,5 @@
 """
-    BridgeEstimate <: AbstractEvidence
+    BridgeEstimate{P<:AbstractProposal} <: AbstractEvidence
 
 The result of [`bridgesampling`](@ref). Use [`logevidence`](@ref) and [`nse`](@ref) for the
 estimate and its numerical standard error.
@@ -18,12 +18,13 @@ Fields:
 - `overlap`, `max_weight_share`, `chain_discrepancy`, `rhat_max`, `integer_params`: the
   diagnostics described in [`bridgesampling`](@ref). `chain_logevidence` and `chain_nse`
   hold the per-chain estimates and their NSEs.
-- `proposal`: the [`NormalProposal`](@ref) that was used.
+- `proposal`: the proposal that was used, fitted to the draws if it was not fixed, of type
+  `P`, the type of the `proposal` keyword.
 - `l1`: `log q − log g` at the posterior draws, a (draws, chains) matrix; `l2`: the same at
   the proposal draws.
 - `flags`: the diagnostics that fired, as symbols, whether or not `warn` was set.
 """
-struct BridgeEstimate <: AbstractEvidence
+struct BridgeEstimate{P<:AbstractProposal} <: AbstractEvidence
     logevidence::Float64
     nse::Float64
     failure::Union{Nothing,String}
@@ -44,7 +45,7 @@ struct BridgeEstimate <: AbstractEvidence
     chain_discrepancy::Float64
     rhat_max::Float64
     integer_params::Vector{Int}
-    proposal::NormalProposal
+    proposal::P
     l1::Matrix{Float64}
     l2::Vector{Float64}
     flags::Vector{Symbol}
@@ -75,7 +76,7 @@ function Base.show(io::IO, ::MIME"text/plain", e::BridgeEstimate)
         e.bisection && print(io, " (bisection)")
         print(io, ", estimated overlap ", round(e.overlap; sigdigits=2))
     end
-    print(io, "\n  proposal: ", e.proposal.covariance, " covariance")
+    print(io, "\n  proposal: ", _summary(e.proposal))
     e.nfit > 0 && print(io, " from ", e.nfit, " draws")
     isempty(e.flags) || print(io, "\n  flags: ", join(e.flags, ", "))
     return nothing
@@ -108,7 +109,8 @@ estimator, so at least 19 draws with `split = true`.
 
 # Keywords
 
-- `proposal`: `NormalProposal()` is fitted to the draws; `NormalProposal(μ, Σ)` is fixed.
+- `proposal`: an [`AbstractProposal`](@ref). `NormalProposal()` is fitted to the draws;
+  `NormalProposal(μ, Σ)` is fixed.
 - `split`: for a fitted proposal, `true` fits it to the first half of every chain and uses
   the second half in the estimator; `false` uses every draw for both, so the estimator
   reuses the draws the proposal was fitted to. A fixed proposal ignores `split`: every
@@ -136,7 +138,7 @@ heuristics, set against deliberately broken targets in the test suite.
 | Flag | Field | Fires when |
 |:-----|:------|:-----------|
 | `:convergence` | `converged` | the iteration did not meet `tol`, even after the bisection fallback |
-| `:proposal` | `proposal.covariance` | the proposal used the ridge or diagonal fallback |
+| `:proposal` | `proposal.covariance` | a fitted `NormalProposal` used the ridge or diagonal fallback |
 | `:overlap` | `overlap` | below `overlap_limit`; it estimates ∫ 2pg / (p + g), which is at most 1 |
 | `:weight_share` | `max_weight_share` | one term carries more than `weight_share_limit` of either sum |
 | `:chain_discrepancy` | `chain_discrepancy` | some chain's estimate differs from the pooled one by more than `chain_discrepancy_limit` of its own NSE, or some chain's estimate or NSE is not finite (`chain_discrepancy` is then `NaN`) |
@@ -197,7 +199,7 @@ function bridgesampling(
     rng::AbstractRNG,
     ℓ,
     draws::AbstractArray{<:Real};
-    proposal::NormalProposal=NormalProposal(),
+    proposal::AbstractProposal=NormalProposal(),
     split::Bool=true,
     nproposal::Union{Nothing,Integer}=nothing,
     ess::Bool=true,

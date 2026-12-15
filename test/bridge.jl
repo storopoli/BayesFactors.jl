@@ -448,6 +448,83 @@ end
     end
 end
 
+# A proposal defined outside the package through the internal proposal interface: a normal
+# with diagonal covariance. It defines the five required methods and none of the optional
+# ones, so it runs only if `bridgesampling` calls nothing else on a proposal.
+struct DiagonalProposal <: AbstractProposal
+    mean::Vector{Float64}
+    sd::Vector{Float64}
+end
+DiagonalProposal() = DiagonalProposal(Float64[], Float64[])
+BayesFactors._isfitted(p::DiagonalProposal) = !isempty(p.mean)
+BayesFactors._dimension(p::DiagonalProposal) = length(p.mean)
+function BayesFactors._fit(::DiagonalProposal, X::AbstractMatrix{Float64})
+    return DiagonalProposal(vec(mean(X; dims=1)), vec(std(X; dims=1)))
+end
+function BayesFactors._rand(rng::Random.AbstractRNG, p::DiagonalProposal, n::Integer)
+    return p.mean .+ p.sd .* randn(rng, length(p.mean), n)
+end
+function BayesFactors._logpdf(p::DiagonalProposal, X::AbstractMatrix{Float64})
+    c = -length(p.mean) / 2 * log(2π) - sum(log, p.sd)
+    return [c - sum(abs2, (x .- p.mean) ./ p.sd) / 2 for x in eachcol(X)]
+end
+
+@testset "Proposal supertype" begin
+    @test isabstracttype(AbstractProposal)
+    @test NormalProposal <: AbstractProposal
+    @test BridgeEstimate <: AbstractEvidence
+    @test BridgeEstimate{NormalProposal} <: BridgeEstimate
+    @test fieldtype(BridgeEstimate{DiagonalProposal}, :proposal) === DiagonalProposal
+    @test_throws TypeError BridgeEstimate{Int}
+
+    # The default proposal, fitted and fixed: the result is parametric on its type.
+    t = MvT([0.5, -1.0, 2.0], random_scale(StableRNG(36), 3), 5, -3.0)
+    θ = chains(StableRNG(37), t, 1000, 4)
+    e = bridgesampling(StableRNG(38), t, θ; warn=false)
+    @test e isa BridgeEstimate{NormalProposal}
+    @test e.proposal isa NormalProposal
+    g = NormalProposal(zeros(3), Matrix(1.0I, 3, 3))
+    @test bridgesampling(StableRNG(38), t, θ; proposal=g, warn=false) isa
+        BridgeEstimate{NormalProposal}
+    # The result's type follows from the keyword's type, and the dispatch points are
+    # type stable.
+    @inferred bridgesampling(StableRNG(38), t, θ; warn=false)
+    @inferred bridgesampling(StableRNG(38), t, θ; proposal=DiagonalProposal(), warn=false)
+    X = reshape(θ, :, 3)
+    fitted = @inferred BayesFactors._fit(NormalProposal(), X)
+    @inferred BayesFactors._rand(StableRNG(39), fitted, 10)
+    @inferred BayesFactors._logpdf(fitted, permutedims(X))
+    @inferred BayesFactors._isfitted(fitted)
+    @inferred BayesFactors._dimension(fitted)
+    @inferred Union{Nothing,String} BayesFactors._proposal_flag(fitted, 2000, 3)
+    @inferred BayesFactors._summary(fitted)
+
+    # The test-only subtype end to end, fitted: the target is a correlated multivariate t,
+    # so the diagonal proposal is deliberately mismatched.
+    e = bridgesampling(StableRNG(40), t, θ; proposal=DiagonalProposal(), warn=false)
+    @test e isa BridgeEstimate{DiagonalProposal}
+    @test e.proposal isa DiagonalProposal
+    @test BayesFactors._dimension(e.proposal) == 3
+    @test e.nfit == 2000 && e.ndraws == 2000
+    test_accuracy(e, exact_logz(t); cap=0.05)
+    @test isempty(e.flags)
+    s = sprint(show, MIME("text/plain"), e)
+    @test occursin("\n  proposal: DiagonalProposal from 2000 draws", s)
+    @test bayesfactor(e, LogEvidence(0.0)) isa BayesFactor
+
+    # Fixed: every draw goes into the estimator, and the dimension is checked.
+    X = reshape(chains(StableRNG(41), t, 4000, 1), :, 3)
+    gd = BayesFactors._fit(DiagonalProposal(), X)
+    e = bridgesampling(StableRNG(42), t, θ; proposal=gd, warn=false)
+    @test e isa BridgeEstimate{DiagonalProposal}
+    @test e.proposal === gd
+    @test e.nfit == 0 && e.ndraws == 4000
+    test_accuracy(e, exact_logz(t); cap=0.05)
+    @test throws_with(DimensionMismatch, "the proposal has 2 parameters") do
+        bridgesampling(t, θ; proposal=DiagonalProposal(zeros(2), ones(2)))
+    end
+end
+
 @testset "Proposal fitting: degenerate draws" begin
     t = Gaussian([0.0], LowerTriangular(fill(1.0, 1, 1)), 0.0)
     # The first half constant at 0.1: the mean of the repeated 0.1 differs from 0.1 by

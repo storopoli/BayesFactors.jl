@@ -17,7 +17,7 @@ using Random: Random, AbstractRNG, randn!
 using SpecialFunctions: logbeta
 using Statistics: Statistics, mean, median, std, var
 
-export AbstractEvidence, LogEvidence, BridgeEstimate, NormalProposal
+export AbstractEvidence, LogEvidence, BridgeEstimate, AbstractProposal, NormalProposal
 export bridgesampling, logevidence, nse
 export AbstractBayesFactor, BayesFactor, SavageDickeyEstimate, ModelProbabilities
 export bayesfactor, logbf, posterior_probabilities, savagedickey

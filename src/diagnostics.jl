@@ -74,15 +74,8 @@ function _flags(r, limits)
         "the bridge iteration did not reach |Δ log r| < tol after " *
         "$(_plural(r.iterations, "iteration")), including the bisection fallback",
     )
-    if r.proposal.covariance in (:ridge, :diagonal)
-        why = if isnan(r.proposal.cond)
-            "$(r.nfit) fitting draws for $(r.nparams) parameters"
-        else
-            "correlation matrix condition number $(round(r.proposal.cond; sigdigits=3)), " *
-            "$(r.nfit) fitting draws for $(r.nparams) parameters"
-        end
-        flag!(:proposal, "the proposal used the $(r.proposal.covariance) fallback ($why)")
-    end
+    proposal_msg = _proposal_flag(r.proposal, r.nfit, r.nparams)
+    proposal_msg === nothing || flag!(:proposal, proposal_msg)
     r.overlap >= limits.overlap_limit || flag!(
         :overlap,
         "poor overlap between proposal and posterior: estimated overlap " *
