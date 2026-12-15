@@ -10,7 +10,7 @@ makedocs(;
     format=Documenter.HTML(;
         canonical="https://storopoli.github.io/BayesFactors.jl", edit_link="main"
     ),
-    pages=["Home" => "index.md"],
+    pages=["Home" => "index.md", "API" => "api.md"],
     checkdocs=:exports,
 )
 
