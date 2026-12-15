@@ -23,7 +23,9 @@ being built. Read it before starting. Do not copy plan details into this file.
 Run from the repository root.
 
 - Core tests: `julia --project -e 'using Pkg; Pkg.test()'`
+- Turing tests, once per clone: `julia --project=test/turing -e 'using Pkg; Pkg.develop(path="."); Pkg.instantiate()'`
 - Turing tests: `julia --project=test/turing test/turing/runtests.jl`
+- FlexiChains 0.7 tests: the same two commands with `test/flexichains07`.
 - Format: `julia -e 'using JuliaFormatter; format(".")'`, with JuliaFormatter 2 in the
   default environment. CI uses JuliaFormatter 2.
 - Docs, once per clone: `julia --project=docs -e 'using Pkg; Pkg.develop(path="."); Pkg.instantiate()'`
