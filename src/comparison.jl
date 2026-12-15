@@ -127,8 +127,11 @@ function _logbf_string(l, se, abserr)
     se > 0 && return _value_string(l, se)
     isfinite(l) || return string(l)
     if abserr > 0 && isfinite(abserr)
-        digits = floor(Int, log10(abs(l) + eps())) - floor(Int, log10(abserr)) + 2
-        return string(round(l; sigdigits=clamp(digits, 2, 15)))
+        # Enough digits to show the error, but at most 6 significant digits, or 2 decimals
+        # when the integer part is longer than 4 digits.
+        intdigits = floor(Int, log10(abs(l) + eps())) + 1
+        digits = intdigits - floor(Int, log10(abserr)) + 1
+        return string(round(l; sigdigits=clamp(digits, 2, max(6, intdigits + 2))))
     end
     return string(round(l; sigdigits=10))
 end
