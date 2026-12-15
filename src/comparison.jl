@@ -39,7 +39,7 @@ their flags and negates the log Bayes factor; the errors are unchanged.
 `show` prints the log Bayes factor ± NSE and the Bayes factor with the interval
 `exp(logbf ± 1.96 nse)`, which covers numerical error only. A Bayes factor outside the
 `Float64` range is printed as a power of ten. A model whose estimate has flags gets a line
-`flags (name): ...`.
+`flags (name): ...`. The one-line form, as in an array, names the models.
 
 # Construction
 
@@ -119,7 +119,7 @@ end
 function Base.show(io::IO, bf::BayesFactor)
     print(io, "BayesFactor(", bf.logbf, ", nse = ", bf.nse)
     bf.abserr > 0 && print(io, ", abserr = ", bf.abserr)
-    print(io, ")")
+    print(io, ", models = ", bf.models, ")")
     return nothing
 end
 
@@ -277,7 +277,8 @@ Posterior model probabilities with their numerical standard errors, the result o
 [`posterior_probabilities`](@ref).
 
 `p[:name]` or `p[i]` gives the posterior probability of a model, by name or by position in
-the order the models were given. `keys(p)` lists the names. The fields are named tuples
+the order the models were given. `keys(p)` lists the names, and `haskey(p, :name)`,
+`values(p)` and `pairs(p)` work as for the named tuple of probabilities. The fields are named tuples
 in that order, so `p.nse.name` and `p.nse[i]` both work:
 
 - `probabilities`: posterior probabilities;
@@ -305,6 +306,9 @@ function Base.getindex(p::ModelProbabilities, name::Symbol)
 end
 Base.keys(p::ModelProbabilities) = keys(p.probabilities)
 Base.length(p::ModelProbabilities) = length(p.probabilities)
+Base.haskey(p::ModelProbabilities, k::Union{Integer,Symbol}) = haskey(p.probabilities, k)
+Base.values(p::ModelProbabilities) = values(p.probabilities)
+Base.pairs(p::ModelProbabilities) = pairs(p.probabilities)
 
 # Equality by value, as before the flags (vectors) were added.
 function Base.:(==)(a::ModelProbabilities, b::ModelProbabilities)

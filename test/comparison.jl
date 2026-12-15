@@ -101,6 +101,21 @@ end
               log BF: 3.214 ± 0.0058 (NSE)
               BF:     24.9 (24.6 to 25.2, 95% numerical error)"""
         @test startswith(sprint(show, bf), "BayesFactor(3.21")
+        # The one-line form names the models, so an inverted Bayes factor or an array of
+        # them keeps its direction.
+        @test endswith(sprint(show, bf), ", models = (\"alt\", \"null\"))")
+        @test endswith(sprint(show, inv(bf)), ", models = (\"null\", \"alt\"))")
+        @test sprint(show, BayesFactor(2.0)) ==
+            "BayesFactor(2.0, nse = 0.0, models = (\"alternative\", \"null\"))"
+        @test sprint(show, BayesFactor(2.0; abserr=1e-9, models=("a", "b"))) ==
+            "BayesFactor(2.0, nse = 0.0, abserr = 1.0e-9, models = (\"a\", \"b\"))"
+        s = sprint(show, [BayesFactor(2.0), inv(BayesFactor(2.0))])
+        @test occursin(
+            "BayesFactor(2.0, nse = 0.0, models = (\"alternative\", \"null\"))", s
+        )
+        @test occursin(
+            "BayesFactor(-2.0, nse = 0.0, models = (\"null\", \"alternative\"))", s
+        )
         # No Monte Carlo error: no interval.
         s = sprint(show, MIME("text/plain"), BayesFactor(2.0))
         @test s == "BayesFactor: alternative over null\n  log BF: 2.0\n  BF:     7.38906"
@@ -181,6 +196,13 @@ end
         @test p[1] == p[:a] && p[2] == p[:b]
         @test keys(p) == (:a, :b)
         @test length(p) == 2
+        @test haskey(p, :a) && haskey(p, :b) && !haskey(p, :c)
+        @test haskey(p, 2) && !haskey(p, 3) && !haskey(p, 0)
+        @test values(p) === values(p.probabilities)
+        @test values(p) == (p[:a], p[:b])
+        @test collect(pairs(p)) == [:a => p[:a], :b => p[:b]]
+        @test Dict(pairs(p)) == Dict(:a => p[1], :b => p[2])
+        @test [k for (k, _) in pairs(p)] == collect(keys(p))
         @test p.nse.a == 0.0 && p.nse[2] == 0.0
         @test p.prior == (a=0.5, b=0.5)
         @test p.logevidence.b == -1.0 - log(3)

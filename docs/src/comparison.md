@@ -86,7 +86,8 @@ against the alternative:
 p = posterior_probabilities((; alt = e1, null = e0); prior = (; alt = 1, null = 3))
 ```
 
-`p[:alt]` and `p[1]` give a probability. The fields `probabilities`, `nse`, `prior`,
+`p[:alt]` and `p[1]` give a probability, and `keys(p)`, `values(p)`, `pairs(p)` and
+`haskey(p, :alt)` work as for a named tuple of the probabilities. The fields `probabilities`, `nse`, `prior`,
 `logevidence` and `logevidence_nse` are named tuples in the order of the models:
 
 ```@example compare
