@@ -65,6 +65,24 @@ BayesFactor: alternative over null (JZS t-test, two-sample, rscale = 1.0)
   deterministic error: 7.1e-13 (log scale)
 ```
 
+The `sleep` data in R's datasets package give the extra hours of sleep of ten patients
+under two drugs. The paired test is the example in R's help page for `ttestBF`:
+
+```jldoctest
+julia> x = [0.7, -1.6, -0.2, -1.2, -0.1, 3.4, 3.7, 0.8, 0.0, 2.0];
+
+julia> y = [1.9, 0.8, 1.1, 0.1, -0.1, 4.4, 5.5, 1.6, 4.6, 3.4];
+
+julia> ttestbf(x, y; paired = true)
+BayesFactor: alternative over null (JZS t-test, paired, rscale = 0.7071)
+  log BF: 2.84833
+  BF:     17.2589
+  deterministic error: 4.2e-13 (log scale)
+```
+
+R's `ttestBF(x = sleep$extra[sleep$group == 1], y = sleep$extra[sleep$group == 2],
+paired = TRUE)` gives the same Bayes factor, 17.25888.
+
 ## The proportion test
 
 `proportionbf(y, n; p0 = 0.5)` tests ``p = p_0`` for ``y`` successes in ``n`` trials. Under
@@ -113,9 +131,12 @@ and `"ultrawide"` correspond to these numbers:
 
 The package takes the number: `rscale = 1` for R's `rscale = "wide"` in a t-test. The
 label of each result names the scale. The package's test suite compares the three tests
-with 1041 values computed by R's BayesFactor (version 0.9.12-4.8) and requires agreement
-to ``10^{-6}`` on the log scale. For 120 further t-test values, R's own quadrature is less
-accurate than that, and the comparison is with a high-precision reference instead.
+with 1060 values computed by R's BayesFactor (version 0.9.12-4.8) and requires agreement
+to ``10^{-6}`` on the log scale. 19 of them come from data sets in R's datasets package and
+the examples of the BayesFactor manual: `sleep`, `ToothGrowth`, `chickwts`, `iris`,
+`mtcars`, and two counts for the proportion test. For 120 further t-test values, R's own
+quadrature is less accurate than that, and the comparison is with a high-precision
+reference instead.
 
 [Comparing models](comparison.md) shows how much the Bayes factor can depend on the scale.
 
