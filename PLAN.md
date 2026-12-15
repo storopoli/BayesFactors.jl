@@ -920,8 +920,7 @@ BayesFactors.jl/
 - Licence: MIT OR Apache-2.0.
 - CI: core tests, which never load Turing, on Julia `1.10` and `1` on Ubuntu and `1` on
   macOS and Windows. Turing tests in their own environment on Julia `1.10` and `1`, Ubuntu
-  only. One FlexiChains 0.7 job, Julia `1`. Coverage to Codecov; the Turing and FlexiChains
-  0.7 jobs run with `--code-coverage=@` and report `src` and `ext`.
+  only. One FlexiChains 0.7 job, Julia `1`. No coverage service.
 - Formatting: JuliaFormatter, Blue style, checked in CI.
 - Docs: Documenter, deployed to `gh-pages`, with a `DOCUMENTER_KEY` for tagged builds.
   `checkdocs = :exports` counts the module itself as exported, so the module docstring must
