@@ -45,8 +45,8 @@ their flags and negates the log Bayes factor; the errors are unchanged.
 
 Estimators in this package build values with
 
-    BayesFactor(logbf; nse = 0.0, abserr = 0.0, models = ("alternative", "null"), label = "",
-                flags = (Symbol[], Symbol[]))
+    BayesFactor(logbf; nse = 0.0, abserr = 0.0, models = ("alternative", "null"),
+                label = "", flags = (Symbol[], Symbol[]))
 
 or the positional form `BayesFactor(logbf, nse, abserr, models, label)`, which has no
 flags. `logbf` may be infinite but not `NaN`, and a finite `logbf` outside the `Float64`
@@ -278,8 +278,8 @@ Posterior model probabilities with their numerical standard errors, the result o
 
 `p[:name]` or `p[i]` gives the posterior probability of a model, by name or by position in
 the order the models were given. `keys(p)` lists the names, and `haskey(p, :name)`,
-`values(p)` and `pairs(p)` work as for the named tuple of probabilities. The fields are named tuples
-in that order, so `p.nse.name` and `p.nse[i]` both work:
+`values(p)` and `pairs(p)` work as for the named tuple of probabilities. The fields are
+named tuples in that order, so `p.nse.name` and `p.nse[i]` both work:
 
 - `probabilities`: posterior probabilities;
 - `nse`: their numerical standard errors, first-order (delta method);
@@ -340,7 +340,8 @@ function Base.show(io::IO, ::MIME"text/plain", p::ModelProbabilities)
 end
 
 """
-    posterior_probabilities(es::NamedTuple; prior = nothing, warn = true) -> ModelProbabilities
+    posterior_probabilities(es::NamedTuple; prior = nothing,
+                            warn = true) -> ModelProbabilities
 
 Posterior model probabilities from log evidences: `pₖ = softmax(ℓ̂ₖ + log πₖ)`, computed in
 log space, so a common shift of every log evidence changes nothing.
