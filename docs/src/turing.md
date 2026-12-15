@@ -111,7 +111,7 @@ SavageDickeyEstimate: alternative over null (θ₀ = 0.0)
   log prior density at θ₀:     -0.9189385332 (exact)
   log posterior density at θ₀: -0.382 ± 0.05 (NSE)
   posterior: 8000 draws in 4 chains, unbounded scale, bandwidth 0.0249
-    480 effective draws under the kernel, log density changes by -0.037 from h/2 to 2h
+    480 effective draws under the kernel, log density at h/2 minus at 2h: -0.037
 ```
 
 `chain1[@varname(μ)]` holds the 2000 × 4 draws of ``\mu``, and `Array` turns them into a

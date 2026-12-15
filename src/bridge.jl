@@ -164,10 +164,12 @@ is not finite.
 # Turing models
 
 With Turing loaded, `bridgesampling([rng,] model, chain; kwargs...)` takes a model and the
-chain that `sample` returned for it, and passes the keywords on. The chain must be of the
-type Turing returns by default, a FlexiChains `VNChain`. Each draw is moved to the
-unconstrained scale of DynamicPPL's `LogDensityFunction`, log-Jacobian included. Draws are
-read by position, so a thinned or relabelled chain works.
+chain that `sample` returned for it, and passes the keywords on, except `logdensities`,
+which is an `ArgumentError`: the chain's stored `logjoint` is on the constrained scale
+without the log-Jacobian. The chain must be of the type Turing returns by default, a
+FlexiChains `VNChain`. Each draw is moved to the unconstrained scale of DynamicPPL's
+`LogDensityFunction`, log-Jacobian included. Draws are read by position, so relabelling a
+chain does not change the estimate.
 
 The model must be the one that was sampled, with the same data. Conditioned variables and
 data arguments are observations; fixed variables (`fix`) are constants with no prior term;
@@ -176,8 +178,10 @@ data arguments are observations; fixed variables (`fix`) are constants with no p
 - the model has a discrete latent variable, or is marked with `setthreadsafe`;
 - a variable of the model has no value in the chain, the chain has a variable that the
   model does not, or the chain stores `missing` for a parameter;
-- the log joint recomputed from the model differs from the `logjoint` stored in the chain,
-  relative tolerance `1e-8`, at any draw;
+- a variable in the chain holds more or fewer values than the model reads from it;
+- the chain has no draws, or stores a `logjoint` that is not finite;
+- the log joint recomputed from the model differs from the stored `logjoint` `s` by more
+  than `min(1e-8 max(1, |s|), 1e-4)` at any draw;
 - the model's variables at some draw, or at some proposal draw, differ from those at the
   first draw;
 - the log density does not reproduce the recorded values at ten draws spread over the

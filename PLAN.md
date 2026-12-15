@@ -550,10 +550,9 @@ For the Turing docs page (milestone 7):
 
 - The method is documented in a "Turing models" section of the `bridgesampling` docstring,
   so the docs build does not load Turing. A Turing page should use plain `julia` blocks, not
-  `@example`, unless Turing is added to `docs/Project.toml`. Open after milestone 12: that
-  section, in `src/bridge.jl`, still says that the keywords are passed on and gives the
-  tolerance as relative `1e-8`; `logdensities` is now an error and the tolerance is capped
-  at `1e-4`. Milestone 12 did not touch `src/`.
+  `@example`, unless Turing is added to `docs/Project.toml`. Milestone 10 updated that
+  section for milestone 12: `logdensities` is an error there and the tolerance is capped
+  at `1e-4`.
 - The README example in section 2 runs as written; both evidences are finite with no flags
   and NSE below 0.02. With one thread `MCMCThreads()` warns that chains run serially. On
   Julia 1.10.14 it gives log evidences −41.785 ± 0.0015 (null) and −42.341 ± 0.0025 (alt),
