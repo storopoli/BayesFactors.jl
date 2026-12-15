@@ -1,0 +1,7 @@
+name = "BayesFactors"
+uuid = "8b0fe3f2-aa10-4cb4-b291-d933fee2e144"
+authors = ["Jose Storopoli"]
+version = "0.1.0-DEV"
+
+[compat]
+julia = "1.10"
