@@ -29,3 +29,11 @@ SavageDickeyEstimate
 ModelProbabilities
 logbf
 ```
+
+## Default tests
+
+```@docs
+ttestbf
+proportionbf
+correlationbf
+```
