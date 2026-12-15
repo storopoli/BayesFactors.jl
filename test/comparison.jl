@@ -3,16 +3,6 @@
 using Distributions:
     Distributions, Cauchy, MixtureModel, TDist, Uniform, logpdf, truncated, Exponential
 
-# True when f() throws an exception of type T whose message contains `pattern`.
-function throws_with(f, T, pattern)
-    try
-        f()
-    catch err
-        return err isa T && occursin(pattern, sprint(showerror, err))
-    end
-    return false
-end
-
 # A failed bridge estimate: every proposal draw outside the box.
 function failed_estimate()
     g = NormalProposal([10.0], fill(0.01, 1, 1))

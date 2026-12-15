@@ -33,6 +33,10 @@ function nse end
 A log evidence given directly: an analytic value, or an estimate from another method with
 its numerical standard error `nse` on the log scale.
 
+Both are stored as `Float64`. `value` may be `-Inf` (the data are impossible under the
+model) or `NaN` (a failed estimate); a finite value outside the `Float64` range is an error.
+`nse` must be finite and ≥ 0, or `NaN`.
+
 ```jldoctest
 julia> e = LogEvidence(-3.5, 0.01);
 
@@ -44,9 +48,12 @@ struct LogEvidence <: AbstractEvidence
     value::Float64
     nse::Float64
     function LogEvidence(value::Real, nse::Real=0.0)
-        (nse >= 0 || isnan(nse)) ||
-            throw(ArgumentError("the numerical standard error must be ≥ 0, got $nse"))
-        return new(Float64(value), Float64(nse))
+        v = _float64(value, "the log evidence")
+        se = Float64(nse)
+        ((isfinite(se) && se >= 0) || isnan(se)) || throw(
+            ArgumentError("the numerical standard error must be finite and ≥ 0, got $nse"),
+        )
+        return new(v, se)
     end
 end
 
@@ -61,6 +68,14 @@ end
 function Base.show(io::IO, ::MIME"text/plain", e::LogEvidence)
     print(io, "LogEvidence\n  log evidence: ", _value_string(e.value, e.nse))
     return nothing
+end
+
+# `x` as Float64; an error when a finite `x` is outside the Float64 range.
+function _float64(x::Real, what)
+    y = Float64(x)
+    (isfinite(y) || !isfinite(x)) ||
+        throw(ArgumentError("$what $x is outside the range of Float64"))
+    return y
 end
 
 # The value rounded to the decade of the NSE's second significant digit, then the NSE.

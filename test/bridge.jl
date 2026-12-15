@@ -1,6 +1,26 @@
 using Distributions: Distributions, MvNormal, MvTDist
 using Random: Random
 
+# True when f() throws an exception of type T whose message contains `pattern`.
+function throws_with(f, T, pattern)
+    try
+        f()
+    catch err
+        return err isa T && occursin(pattern, sprint(showerror, err))
+    end
+    return false
+end
+
+# The standard normal log density, plus 1 at the values in `at`.
+struct Spiked
+    at::Vector{Float64}
+end
+LogDensityProblems.capabilities(::Type{Spiked}) = LogDensityProblems.LogDensityOrder{0}()
+LogDensityProblems.dimension(::Spiked) = 1
+function LogDensityProblems.logdensity(s::Spiked, x)
+    return -x[1]^2 / 2 - log(2π) / 2 + (x[1] in s.at ? 1.0 : 0.0)
+end
+
 # Logdensity as a plain function of a vector.
 logq(t, x::Real) = LogDensityProblems.logdensity(t, [x])
 
@@ -23,6 +43,13 @@ end
     @test nse(e) == 0.25
     @test nse(LogEvidence(1)) == 0.0
     @test_throws ArgumentError LogEvidence(0.0, -1.0)
+    # An infinite NSE, and a finite value that Float64 cannot hold, are errors; -Inf (data
+    # impossible) and NaN (a failed estimate) are values.
+    @test_throws ArgumentError LogEvidence(0.0, Inf)
+    @test_throws ArgumentError LogEvidence(big"1e400")
+    @test_throws ArgumentError LogEvidence(-big"1e400", 0.1)
+    @test logevidence(LogEvidence(-Inf)) == -Inf
+    @test isnan(nse(LogEvidence(NaN, NaN)))
     @test sprint(show, e) == "LogEvidence(-3.5, 0.25)"
     @test occursin("-3.5 ± 0.25 (NSE)", sprint(show, MIME("text/plain"), e))
 end
@@ -211,6 +238,8 @@ end
     @test logevidence(e2) == logevidence(e3)
     @test e2.nchains == 1
     @test isnan(e2.chain_discrepancy)
+    # Undefined for one chain, and quiet.
+    @test !(:chain_discrepancy in e2.flags)
     lp = [LogDensityProblems.logdensity(t, θ[i, 1, :]) for i in axes(θ, 1)]
     ep = bridgesampling(StableRNG(19), t, θ[:, 1, :]; logdensities=lp, warn=false)
     @test logevidence(ep) == logevidence(e2)
@@ -253,6 +282,16 @@ end
     c[51:end, :, 2] .= 1.5
     @test_throws ArgumentError bridgesampling(t, c)
     @test_throws ArgumentError bridgesampling(t, θ; tol=-1.0)
+    # tol and the thresholds must be finite and ≥ 0, as Float64.
+    for kw in (:tol, :overlap_limit, :weight_share_limit, :chain_discrepancy_limit),
+        v in (Inf, NaN, -0.5)
+
+        @test throws_with(ArgumentError, "`$kw` must be finite") do
+            bridgesampling(t, θ; (kw => v,)...)
+        end
+    end
+    @test_throws ArgumentError bridgesampling(t, θ; rhat_limit=big"1e400")
+    @test_throws ArgumentError bridgesampling(t, θ; nse_limit=NaN)
     @test_throws ArgumentError bridgesampling(t, θ; maxiter=-1)
     @test_throws ArgumentError bridgesampling(t, θ; nproposal=1)
     # Not a LogDensityProblems log density.
@@ -304,6 +343,55 @@ end
     @test nse(e) === 0.0
     @test e.converged
     @test isempty(e.flags)
+    # One step reaches the fixed point.
+    @test e.iterations == 1
+    @test occursin("converged in 1 iteration,", sprint(show, MIME("text/plain"), e))
+end
+
+@testset "NSE with a proposal far from the posterior" begin
+    # Fixed N(μ, 1) proposals for a N(0, 1) target. Far from the posterior the squares of
+    # the proposal bridge terms (μ = 33), or the terms themselves (μ = 50), are below the
+    # Float64 range; the NSE must still be the formula's value. Reference: the same formula
+    # on the unscaled terms in BigFloat, from the stored log ratios.
+    θ = reshape(randn(StableRNG(28), 2000), :, 1)
+    t = Gaussian([0.0], LowerTriangular(fill(1.0, 1, 1)), 0.0)
+    for (μ, power) in ((33.0, 2), (50.0, 1))
+        g = NormalProposal([μ], fill(1.0, 1, 1))
+        e = bridgesampling(StableRNG(29), t, θ; proposal=g, warn=false)
+        s1 = big(e.s1)
+        u1 = big.(e.l1) .- e.logevidence
+        u2 = big.(e.l2) .- e.logevidence
+        f1 = exp.(u2) ./ (s1 .* exp.(u2) .+ (1 - s1))
+        f2 = 1 ./ (s1 .* exp.(u1) .+ (1 - s1))
+        @test Float64(maximum(f1)^power) < floatmin(Float64)
+        mcse2 = BayesFactors.MCMCDiagnosticTools.mcse(f2; kind=mean)
+        re2 = var(f1) / (length(f1) * mean(f1)^2) + (mcse2 / mean(f2))^2
+        @test nse(e) ≈ Float64(sqrt(re2)) rtol = 1e-8
+        @test nse(e) > 0.1 && :nse in e.flags
+        @test :overlap in e.flags && :weight_share in e.flags
+    end
+end
+
+@testset "A non-finite NSE fails the estimate" begin
+    # The target adds 1 to the log density at the middle draw of an odd-length chain and
+    # equals the proposal elsewhere. The posterior bridge terms are all equal but one, and
+    # the MCSE, which drops the middle draw of an odd-length chain, is NaN.
+    θ = randn(StableRNG(30), 21, 1)
+    g = NormalProposal([0.0], fill(1.0, 1, 1))
+    e = @test_logs (:warn, r"numerical standard error is NaN") bridgesampling(
+        StableRNG(31), Spiked([θ[11, 1]]), θ; proposal=g
+    )
+    @test isnan(logevidence(e)) && isnan(nse(e))
+    @test e.flags == [:failed]
+    @test throws_with(ArgumentError, "standard error is NaN") do
+        bayesfactor(e, LogEvidence(0.0))
+    end
+end
+
+@testset "Bisection iteration count" begin
+    # A non-finite value at the first point counts as one evaluation.
+    r = BayesFactors._bisect(ρ -> NaN, 0.0, 1e-10, 5)
+    @test isnan(r.ρ) && r.bisection && r.iterations == 6
 end
 
 @testset "Proposal" begin
@@ -346,6 +434,44 @@ end
     @test e.proposal.covariance === :diagonal
     @test sprint(show, e.proposal) == "NormalProposal(20 parameters, diagonal)"
     @test occursin("unfitted", sprint(show, NormalProposal()))
+    # A condlimit in (1, 100) targets √condlimit, which lies in (1, condlimit); a ridge is
+    # added and the ridged correlation matrix has exactly that condition number.
+    ρ = 1 - 1e-6
+    t = Gaussian([0.0, 0.0], cholesky([1.0 ρ; ρ 1.0]).L, 0.0)
+    X = reshape(chains(StableRNG(32), t, 2000, 1), :, 2)
+    for c in (1.5, 5.0, 10.0, 50.0)
+        p = BayesFactors._fit(NormalProposal(; condlimit=c), X)
+        @test p.covariance === :ridge
+        R = cor(X)
+        λ = eigvals(Symmetric(R + p.ridge * I))
+        @test last(λ) / first(λ) ≈ max(c / 10, sqrt(c)) rtol = 1e-6
+    end
+end
+
+@testset "Proposal fitting: degenerate draws" begin
+    t = Gaussian([0.0], LowerTriangular(fill(1.0, 1, 1)), 0.0)
+    # The first half constant at 0.1: the mean of the repeated 0.1 differs from 0.1 by
+    # rounding, so the variance is not exactly zero. It is still an error.
+    x = reshape(vcat(fill(0.1, 1000), randn(StableRNG(33), 1000)), :, 1)
+    @test var(x[1:1000]) > 0
+    @test throws_with(ArgumentError, "constant in the 1000 fitting draws") do
+        bridgesampling(StableRNG(34), t, x)
+    end
+    # Draws whose variance overflows Float64.
+    @test throws_with(ArgumentError, "not finite and positive") do
+        BayesFactors._fit(NormalProposal(), randn(StableRNG(35), 200, 2) .* 1e200)
+    end
+    # Fixed proposals: values converted to Float64 first, and symmetry checked entry by
+    # entry on the correlation scale. This matrix is within 1e-10 of symmetric in norm,
+    # but its off-diagonal entries differ by 0.95 on the correlation scale.
+    @test throws_with(ArgumentError, "not symmetric") do
+        NormalProposal(zeros(2), [1e22 0.0; 9.5e10 1.0])
+    end
+    @test cov(NormalProposal(zeros(2), [1e22 1e-1; 1e-1 1.0])) ≈ [1e22 1e-1; 1e-1 1.0]
+    @test_throws ArgumentError NormalProposal([big"1e400"], fill(big"1.0", 1, 1))
+    @test_throws ArgumentError NormalProposal([0.0], fill(big"1e-400", 1, 1))
+    @test_throws ArgumentError NormalProposal([0.0], fill(-1.0, 1, 1))
+    @test_throws ArgumentError NormalProposal(; condlimit=NaN)
 end
 
 @testset "show" begin
