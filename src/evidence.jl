@@ -17,9 +17,13 @@ function logevidence end
 
 """
     nse(e::AbstractEvidence) -> Float64
+    nse(bf::AbstractBayesFactor) -> Float64
 
 The numerical standard error of [`logevidence(e)`](@ref logevidence): the estimated Monte
 Carlo standard deviation of the log evidence. It is `0.0` for an exact value.
+
+For a Bayes factor, the same for [`logbf(bf)`](@ref logbf). It never includes deterministic
+error such as that of a quadrature.
 """
 function nse end
 

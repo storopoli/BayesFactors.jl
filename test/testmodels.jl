@@ -234,6 +234,33 @@ function draws(rng, t::NIGRegression, n, m)
     return θ
 end
 
+# Zero-mean normal with unknown variance on s = log σ²: σ² ~ InvGamma(a0, b0),
+# y ~ N(0, σ² I). Jacobian σ². The null model of the nested pair in `comparison.jl`.
+struct NullVariance <: Target
+    y::Vector{Float64}
+    a0::Float64
+    b0::Float64
+end
+LogDensityProblems.dimension(::NullVariance) = 1
+function LogDensityProblems.logdensity(t::NullVariance, x)
+    s = x[1]
+    σ² = exp(s)
+    n = length(t.y)
+    lσ = t.a0 * log(t.b0) - loggamma(t.a0) - (t.a0 + 1) * s - t.b0 / σ²
+    ll = -n / 2 * (LOG2π + s) - sum(abs2, t.y) / (2σ²)
+    return lσ + ll + s
+end
+posterior_params(t::NullVariance) = (t.a0 + length(t.y) / 2, t.b0 + sum(abs2, t.y) / 2)
+posterior(t::NullVariance) = InverseGamma(posterior_params(t)...)
+function exact_logz(t::NullVariance)
+    an, bn = posterior_params(t)
+    return -length(t.y) / 2 * LOG2π + t.a0 * log(t.b0) - loggamma(t.a0) + loggamma(an) -
+           an * log(bn)
+end
+function draws(rng, t::NullVariance, n, m)
+    return reshape(log.(rand(rng, posterior(t), n * m)), n, m, 1)
+end
+
 # Two-component normal mixture in d dimensions, weights w and 1 − w, means ±a e₁, unit
 # covariance, times exp(logc).
 struct Mixture <: Target
