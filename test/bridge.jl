@@ -98,14 +98,14 @@ end
 end
 
 @testset "Conjugate models" begin
-    for (name, t, cap) in (
-        ("normal-normal", NN, 0.01),
-        ("beta-binomial", BB, 0.01),
-        ("gamma-Poisson", GP, 0.01),
-        ("normal-inverse-gamma regression", NIG, 0.03),
+    for (name, t, cap, seed) in (
+        ("normal-normal", NN, 0.01, 41),
+        ("beta-binomial", BB, 0.01, 42),
+        ("gamma-Poisson", GP, 0.01, 43),
+        ("normal-inverse-gamma regression", NIG, 0.03, 44),
     )
         @testset "$name" begin
-            rng = StableRNG(hash(name))
+            rng = StableRNG(seed)
             e = bridgesampling(rng, t, draws(rng, t, 1000, 4); warn=false)
             test_accuracy(e, exact_logz(t); cap)
             @test isempty(e.flags)
