@@ -214,7 +214,7 @@ _label(test, rscale) = string(test, ", rscale = ", round(rscale; sigdigits=4))
 
 """
     ttestbf(x; μ0 = 0, rscale = √2/2) -> BayesFactor
-    ttestbf(x, y; paired = false, rscale = √2/2) -> BayesFactor
+    ttestbf(x, y; paired = false, μ0 = 0, rscale = √2/2) -> BayesFactor
     ttestbf(; t, n1, n2 = 0, rscale = √2/2) -> BayesFactor
 
 The JZS Bayes factor for a two-sided t-test (Rouder et al. 2009, Psychonomic Bulletin and
@@ -234,10 +234,12 @@ the result's `abserr` is its estimated error on the log scale.
 
 - `ttestbf(x; μ0)`: one-sample test of the mean of `x` against `μ0`. `N = n`, `ν = n − 1`,
   `t = (mean(x) − μ0) / (std(x) / √n)`; at least 2 observations.
-- `ttestbf(x, y; paired = true)`: the one-sample test on `x .- y`.
+- `ttestbf(x, y; paired = true, μ0)`: the one-sample test on `x .- y`, of the mean
+  difference against `μ0`. A nonzero `μ0` appears in the label.
 - `ttestbf(x, y)`: two-sample test with pooled variance, `δ` the difference in means over
   the common standard deviation. `N = n₁n₂/(n₁ + n₂)`, `ν = n₁ + n₂ − 2`; at least one
-  observation in each group and three in all.
+  observation in each group and three in all. The null is equal means: a nonzero `μ0` is
+  an error.
 - `ttestbf(; t, n1, n2 = 0)`: from the t statistic; `n2 = 0` is the one-sample (or paired)
   test with `n1` observations, otherwise the two-sample test with group sizes `n1` and
   `n2`.
@@ -246,8 +248,8 @@ The default `rscale = √2/2` is R BayesFactor's `"medium"`; its `"wide"` and `"
 are `1` and `√2`.
 
 Inputs are converted to `Float64`. From data, the t statistic is computed from the exact
-differences of the stored values (from `μ0`, or between pairs) after scaling by a power of
-2, so the scale of the data matters only through the rounding of the stored values, and
+differences of the stored values (from `μ0`, or between pairs and then from `μ0`) after
+scaling by a power of 2, so the scale of the data matters only through the rounding of the stored values, and
 nothing overflows or underflows.
 
 Constant data (zero standard deviation, or zero pooled standard deviation), missing, `NaN`
@@ -270,9 +272,15 @@ function ttestbf(x::AbstractVector; μ0::Real=0, rscale::Real=√2 / 2)
 end
 
 function ttestbf(
-    x::AbstractVector, y::AbstractVector; paired::Bool=false, rscale::Real=√2 / 2
+    x::AbstractVector,
+    y::AbstractVector;
+    paired::Bool=false,
+    μ0::Real=0,
+    rscale::Real=√2 / 2,
 )
     xs, ys = _data(x, "x"), _data(y, "y")
+    m0 = _float(μ0, "μ0")
+    isfinite(m0) || throw(ArgumentError("μ0 must be finite, got $μ0"))
     r = _check_rscale(rscale)
     if paired
         length(xs) == length(ys) || throw(
@@ -281,8 +289,14 @@ function ttestbf(
                 "$(length(ys))",
             ),
         )
-        return _onesample(xs, ys, r, "paired")
+        return _onesample(xs, ys, r, "paired"; μ0=m0)
     end
+    m0 == 0 || throw(
+        ArgumentError(
+            "the two-sample t-test has no null difference in this version: its null is " *
+            "equal means, so μ0 must be 0, got $μ0. μ0 applies to the paired test",
+        ),
+    )
     n1, n2 = length(xs), length(ys)
     _check_sizes(n1, n2)
     if _isconstant(xs) && _isconstant(ys)
@@ -320,9 +334,9 @@ end
 # == rather than allequal, so that 0.0 and −0.0 count as equal.
 _isconstant(x) = all(==(first(x)), x)
 
-# x .- y exactly: s + e == x − y with s the rounded difference. If a difference overflows,
-# both are halved first, which is exact for normal numbers and leaves the t statistic
-# unchanged.
+# x .- y exactly: s + e == h (x − y) with s the rounded difference and h the factor 1 or
+# 1/2. If a difference overflows, both are halved first (h = 1/2), which is exact for
+# normal numbers and leaves the t statistic unchanged.
 function _exactdiff(x, y)
     s, e = similar(x), similar(x)
     for h in (1.0, 0.5)
@@ -332,7 +346,7 @@ function _exactdiff(x, y)
             v = s[i] - a
             e[i] = (a - (s[i] - v)) - (b + v)
         end
-        all(isfinite, s) && return s, e
+        all(isfinite, s) && return s, e, h
     end
     return throw(ArgumentError("the differences of the data overflow Float64"))
 end
@@ -360,11 +374,18 @@ function _moments(s, e)
     return o + (mw + c), k, lss
 end
 
-# log |t| of the one-sample test on the exact differences x .- y.
-function _onesample(x, y, r, kind)
+# log |t| of the one-sample test on the exact differences x .- y, less μ0. μ0 is subtracted
+# from the rounded differences s exactly, and the two rounding errors are added; their sum
+# is rounded only at the scale of the errors themselves. When x .- y is exact the result is
+# that of the one-sample test on x .- y against μ0.
+function _onesample(x, y, r, kind; μ0=0.0)
     n = length(x)
     n >= 2 || throw(ArgumentError("the $kind t-test needs at least 2 observations, got $n"))
-    s, e = _exactdiff(x, y)
+    s, e, h = _exactdiff(x, y)
+    if μ0 != 0
+        s, e2, h2 = _exactdiff(s, fill(h * μ0, n))
+        e = e2 .+ h2 .* e
+    end
     what = kind == "paired" ? "differences are" : "data are"
     if all(i -> s[i] == s[1] && e[i] == e[1], 1:n)
         throw(ArgumentError("the $what constant; the t statistic is undefined"))
@@ -376,7 +397,8 @@ function _onesample(x, y, r, kind)
         ),
     )
     lt = log(abs(m)) - (lss - log(n - 1.0)) / 2 + log(n) / 2
-    return _ttest(lt, n, 0, r; kind)
+    suffix = μ0 == 0 ? "" : string(", μ0 = ", round(μ0; sigdigits=4))
+    return _ttest(lt, n, 0, r; kind, suffix)
 end
 
 # log |t| of the two-sample test: the means from the exact differences from a common
@@ -384,7 +406,7 @@ end
 # from its own mean.
 function _twosample_logt(x, y)
     n1, n2 = length(x), length(y)
-    s, e = _exactdiff(vcat(x, y), fill(x[1], n1 + n2))
+    s, e, _ = _exactdiff(vcat(x, y), fill(x[1], n1 + n2))
     mx, kx, lx = _moments(view(s, 1:n1), view(e, 1:n1))
     my, ky, ly = _moments(view(s, (n1 + 1):(n1 + n2)), view(e, (n1 + 1):(n1 + n2)))
     # Everything in units of 2^K, which then cancels from t.
@@ -402,11 +424,11 @@ function _twosample_logt(x, y)
 end
 
 # N and ν in floating point, so that n1 n2 cannot overflow.
-function _ttest(lt, n1, n2, r; kind=n2 == 0 ? "one-sample" : "two-sample")
+function _ttest(lt, n1, n2, r; kind=n2 == 0 ? "one-sample" : "two-sample", suffix="")
     f1, f2 = Float64(n1), Float64(n2)
     N, ν = n2 == 0 ? (f1, f1 - 1) : (1 / (1 / f1 + 1 / f2), f1 + f2 - 2)
     l, err = _jzs_logbf(lt, N, ν, r)
-    return BayesFactor(l; abserr=err, label=_label("JZS t-test, $kind", r))
+    return BayesFactor(l; abserr=err, label=_label("JZS t-test, $kind", r) * suffix)
 end
 
 # log BF₁₀ of the JZS t-test as an integral over u = log g, from lt = log |t|. With

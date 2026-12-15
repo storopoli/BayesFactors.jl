@@ -37,9 +37,10 @@ The data are 5.3 times as probable under the alternative as under the null. The 
 data forms are
 
 - `ttestbf(x; μ0 = 0)`: one sample, mean against `μ0`, at least 2 observations;
-- `ttestbf(x, y; paired = true)`: the one-sample test on `x .- y`;
+- `ttestbf(x, y; paired = true, μ0 = 0)`: the one-sample test on `x .- y`, mean difference
+  against `μ0`;
 - `ttestbf(x, y)`: two samples with a common variance, at least one observation in each
-  group and three in all.
+  group and three in all. The null is equal means, and a nonzero `μ0` is an error.
 
 The Bayes factor depends on the data only through the t statistic and the sample sizes, so
 `ttestbf(; t, n1, n2 = 0)` computes it from summary statistics: `n2 = 0` is the one-sample
@@ -82,6 +83,27 @@ BayesFactor: alternative over null (JZS t-test, paired, rscale = 0.7071)
 
 R's `ttestBF(x = sleep$extra[sleep$group == 1], y = sleep$extra[sleep$group == 2],
 paired = TRUE)` gives the same Bayes factor, 17.25888.
+
+With `μ0`, the paired test asks whether the mean difference is `μ0`. It is the one-sample
+test on `x .- y` against `μ0`, and its label names `μ0`:
+
+```jldoctest
+julia> x = [0.7, -1.6, -0.2, -1.2, -0.1, 3.4, 3.7, 0.8, 0.0, 2.0];
+
+julia> y = [1.9, 0.8, 1.1, 0.1, -0.1, 4.4, 5.5, 1.6, 4.6, 3.4];
+
+julia> ttestbf(x, y; paired = true, μ0 = -1)
+BayesFactor: alternative over null (JZS t-test, paired, rscale = 0.7071, μ0 = -1.0)
+  log BF: -0.319006
+  BF:     0.726871
+  deterministic error: 9.0e-14 (log scale)
+
+julia> logbf(ttestbf(x, y; paired = true, μ0 = -1)) ≈ logbf(ttestbf(x .- y; μ0 = -1))
+true
+```
+
+The mean difference in the data is -1.58. The Bayes factor of 0.73 slightly favours the
+null that the mean difference is -1.
 
 ## The proportion test
 
@@ -155,6 +177,7 @@ Errors are `ArgumentError`s that say what is wrong, except where the table says 
 | `x` and `y` of different lengths, paired or correlation | `DimensionMismatch` |
 | ``t = \pm\infty`` | `logbf = Inf`, the limit as ``\lvert t \rvert \to \infty`` |
 | `t` that is `NaN`, or `μ0` not finite | error |
+| `μ0` other than 0 in the two-sample t-test | error: its null is equal means |
 | ``\lvert r \rvert = 1`` (summary form, or data exactly on a line) | the limit as ``\lvert r \rvert \to 1``: Gauss's formula for ``n < 2/\kappa + 2``, `Inf` from there on; a scale within rounding of ``2/(n - 2)`` counts as on the boundary, so `rscale = 1/3` gives `Inf` from ``n = 8`` |
 | data within rounding of a line, but not on one | an ordinary finite result, from ``1 - r^2`` of the stored values |
 | ``\lvert r \rvert > 1``, or `r` that is `NaN` | error |
