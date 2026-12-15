@@ -17,6 +17,7 @@ end
 
 @testset "BayesFactors" begin
     include("bridge.jl")
+    include("rbridge.jl")
     include("nse.jl")
     include("diagnostics.jl")
     include("comparison.jl")

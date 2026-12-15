@@ -20,6 +20,7 @@ One pull request each, in this order.
 - [x] 6. Default tests: t, proportion, correlation, with R fixtures (section 6)
 - [x] 7. Docs and README usage
 - [x] 8. Textbook data sets in the R fixtures (section 7)
+- [x] 9. Cross-check of the evidence layer against R's bridgesampling (section 7)
 - [ ] 10. Release: delete this file, check the registration list in section 8
 
 After the release, in other repositories: a companion script and a lecture section for
@@ -908,6 +909,38 @@ As built (milestone 6) **[O]**:
   is computed as if the prior were that density.
 - The milestone adds 212 tests and 17 to 19 s to `Pkg.test()` on Julia 1.10 (74 s before,
   91 s and 93 s in two runs after); 92 s on Julia 1.13.
+
+Cross-check against R's bridgesampling (milestone 9) **[O]**. `test/fixtures/generate_bridge.R`,
+run by hand, writes `test/fixtures/bridgesampling_r.toml` (736 KB) with R 4.5.3 and
+bridgesampling 1.2.1. For five models it makes 4 × 1000 posterior draws in R, rounds them to
+7 significant digits, and runs `bridge_sampler` (matrix interface, `method = "normal"`) 30
+times on them; the repetitions differ only in R's proposal draws. `test/rbridge.jl` moves the
+draws to the unconstrained scale (log for a lower bound of 0, logit for (0, 1)), checks that
+each Julia model minus its log-Jacobian is R's log posterior at five draws (to 3e-14), and
+asserts `|estimate − mean of R| ≤ 5·nse + 0.001`, an NSE cap per model (0.003 to 0.02), a cap
+on the SD of R's repetitions (0.002 to 0.012), and no flags. Where a reference exists, both
+estimates are compared with it on the scale of the Julia NSE.
+
+| Model | d | Draws | Reference | R mean (SD of 30) | R `mcse_logml` | Julia (NSE) | (Julia − R)/NSE |
+|-------|---|-------|-----------|-------------------|----------------|-------------|-----------------|
+| regression, known variance | 3 | exact | −56.51328, closed form | −56.51281 (0.0009) | 0.0013 | −56.51254 (0.0013) | 0.20 |
+| gamma-Poisson | 1 | exact | −27.32980, closed form | −27.32824 (0.0008) | 0.0013 | −27.32939 (0.0010) | −1.13 |
+| zero-inflated Poisson | 2 | exact | −72.56961, finite sum | −72.56998 (0.0012) | 0.0019 | −72.56999 (0.0023) | −0.01 |
+| logistic regression | 4 | random-walk Metropolis | none | −49.18682 (0.0039) | 0.0043 | −49.19100 (0.0048) | −0.87 |
+| hierarchical normal | 7 | Gibbs | −16.85999, quadrature | −16.86627 (0.0062) | 0.0086 | −16.86462 (0.0088) | 0.19 |
+
+- Largest `|Julia − R|` 0.0042 (logistic). Against the references, Julia is within 0.0046 and
+  R within 0.0063, both on the hierarchical model. For the logistic model, importance
+  sampling with a t₄ proposal and 10⁶ draws, run once outside the suite, gave −49.1892 ±
+  0.0007.
+- R's `mcse_logml` (median over repetitions) is between 0.8 and 1.25 times the Julia NSE. It
+  is metadata and not tested. The SD of R's repetitions is smaller than either, as it leaves
+  out the posterior draws.
+- R's `as.numeric` is not correctly rounded: 16 of the 68000 seven-digit draws came out one
+  unit in the last place off the nearest double. The generator builds each draw from an
+  integer mantissa and an exact power of ten instead; every draw in the file then parses in
+  Julia to the double R used. Two runs on the same day give byte-identical files.
+- 103 tests; 6.5 s after `test/bridge.jl` has run, 17 s on their own in a fresh session.
 
 ## 8. Repository, CI and registration
 
