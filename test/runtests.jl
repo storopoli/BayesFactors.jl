@@ -19,5 +19,6 @@ end
     include("bridge.jl")
     include("nse.jl")
     include("diagnostics.jl")
+    include("comparison.jl")
     include("aqua.jl")
 end

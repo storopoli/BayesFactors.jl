@@ -1,0 +1,716 @@
+# Bayes factors, posterior model probabilities and the Savage-Dickey density ratio.
+
+using Distributions:
+    Distributions, Cauchy, MixtureModel, TDist, Uniform, logpdf, truncated, Exponential
+
+# True when f() throws an exception of type T whose message contains `pattern`.
+function throws_with(f, T, pattern)
+    try
+        f()
+    catch err
+        return err isa T && occursin(pattern, sprint(showerror, err))
+    end
+    return false
+end
+
+# A failed bridge estimate: every proposal draw outside the box.
+function failed_estimate()
+    g = NormalProposal([10.0], fill(0.01, 1, 1))
+    return bridgesampling(
+        StableRNG(21), Box(1.0, false), boxdraws(2); proposal=g, warn=false
+    )
+end
+
+@testset "Bayes factors" begin
+    @testset "Arithmetic and inv" begin
+        e1 = LogEvidence(-10.0, 0.03)
+        e2 = LogEvidence(-12.5, 0.04)
+        bf = bayesfactor(e1, e2)
+        @test bf isa BayesFactor
+        @test bf isa AbstractBayesFactor
+        @test logbf(bf) == 2.5
+        @test nse(bf) ≈ 0.05
+        @test bf.abserr == 0.0
+        @test bf.models == ("first", "second")
+        b = inv(bf)
+        @test logbf(b) == -2.5
+        @test nse(b) == nse(bf)
+        @test b.models == ("second", "first")
+        @test logbf(inv(b)) == logbf(bf) && inv(b).models == bf.models
+        @test logbf(bayesfactor(e2, e1)) == logbf(b)
+        @test bayesfactor(e1, e2; models=("alt", "null")).models == ("alt", "null")
+        # An exact pair has no Monte Carlo error.
+        @test nse(bayesfactor(LogEvidence(1.0), LogEvidence(0.0))) === 0.0
+        # A model under which the data are impossible.
+        @test logbf(bayesfactor(LogEvidence(-Inf), LogEvidence(0.0))) == -Inf
+        @test logbf(bayesfactor(LogEvidence(0.0), LogEvidence(-Inf))) == Inf
+        @test throws_with(ArgumentError, "undefined") do
+            bayesfactor(LogEvidence(-Inf), LogEvidence(-Inf))
+        end
+        @test_throws ArgumentError bayesfactor(LogEvidence(Inf), LogEvidence(0.0))
+        @test_throws ArgumentError bayesfactor(LogEvidence(0.0, NaN), LogEvidence(0.0))
+    end
+
+    @testset "Failed estimates are refused" begin
+        e = failed_estimate()
+        @test isnan(logevidence(e))
+        ok = LogEvidence(0.0)
+        @test throws_with(
+            ArgumentError, "first evidence estimate failed: the log density"
+        ) do
+            bayesfactor(e, ok)
+        end
+        @test throws_with(
+            ArgumentError, "second evidence estimate failed: the log density"
+        ) do
+            bayesfactor(ok, e)
+        end
+        @test throws_with(ArgumentError, "its log evidence is NaN") do
+            bayesfactor(ok, LogEvidence(NaN))
+        end
+    end
+
+    @testset "Constructor" begin
+        bf = BayesFactor(1.5)
+        @test (logbf(bf), nse(bf), bf.abserr) == (1.5, 0.0, 0.0)
+        @test bf.models == ("alternative", "null")
+        @test bf.label == ""
+        bf = BayesFactor(1.5; abserr=1e-9, label="JZS t-test, one-sample, r = 0.7071")
+        @test bf.abserr == 1e-9 && nse(bf) == 0.0
+        @test inv(bf).abserr == 1e-9 && inv(bf).label == bf.label
+        @test BayesFactor(1.5, 0.1, 0.0, ("a", "b"), "x").models == ("a", "b")
+        @test_throws ArgumentError BayesFactor(NaN)
+        @test_throws ArgumentError BayesFactor(1.0; nse=-0.1)
+        @test_throws ArgumentError BayesFactor(1.0; nse=NaN)
+        @test_throws ArgumentError BayesFactor(1.0; abserr=-1e-9)
+    end
+
+    @testset "show" begin
+        bf = bayesfactor(LogEvidence(-10.0, 0.003), LogEvidence(-13.214, 0.005))
+        bf = BayesFactor(logbf(bf), nse(bf), 0.0, ("alt", "null"), "")
+        @test sprint(show, MIME("text/plain"), bf) == """
+            BayesFactor: alt over null
+              log BF: 3.214 ± 0.0058 (NSE)
+              BF:     24.9 (24.6 to 25.2, 95% numerical error)"""
+        @test startswith(sprint(show, bf), "BayesFactor(3.21")
+        # No Monte Carlo error: no interval.
+        s = sprint(show, MIME("text/plain"), BayesFactor(2.0))
+        @test s == "BayesFactor: alternative over null\n  log BF: 2.0\n  BF:     7.38906"
+        # A deterministic error is printed on its own line and is not an interval.
+        bf = BayesFactor(1.2345678912; abserr=1.2e-9, label="JZS t-test, r = 0.7071")
+        s = sprint(show, MIME("text/plain"), bf)
+        @test startswith(s, "BayesFactor: alternative over null (JZS t-test, r = 0.7071)")
+        @test occursin("log BF: 1.2345678912\n", s)
+        @test occursin("deterministic error: 1.2e-9 (log scale)", s)
+        @test !occursin("numerical error", s) && !occursin("NSE", s)
+        @test occursin("abserr = 1.2e-9", sprint(show, bf))
+        bf = BayesFactor(1.0; nse=0.01, abserr=1e-6)
+        s = sprint(show, MIME("text/plain"), bf)
+        @test occursin("± 0.01 (NSE)", s) && occursin("deterministic error: 1.0e-6", s)
+        # Beyond the Float64 range: a power of ten. Each mantissa and exponent is checked
+        # against BigFloat.
+        for l in (5000.0, -5000.0, 800.0, -1e5)
+            s = sprint(show, MIME("text/plain"), BayesFactor(l; nse=0.01))
+            m = match(r"BF:     (\S+) \((\S+) to (\S+),", s)
+            @test m !== nothing
+            for (str, x) in zip(m.captures, (l, l - 0.0196, l + 0.0196))
+                @test occursin(r"^\d\.\d+e-?\d+$", str)
+                @test parse(BigFloat, str) / exp(big(x)) ≈ 1 atol = 0.01
+            end
+        end
+        s = sprint(show, MIME("text/plain"), BayesFactor(5000.0; nse=0.01))
+        @test occursin("BF:     2.97e2171 (2.91e2171 to 3.03e2171, 95% numerical error)", s)
+        s = sprint(show, MIME("text/plain"), BayesFactor(-5000.0; nse=0.01))
+        @test occursin("BF:     3.37e-2172 (3.3e-2172 to 3.44e-2172", s)
+        @test occursin(
+            "BF:     2.968e2171", sprint(show, MIME("text/plain"), BayesFactor(5000.0))
+        )
+        @test occursin("BF:     Inf", sprint(show, MIME("text/plain"), BayesFactor(Inf)))
+        @test occursin("BF:     0.0", sprint(show, MIME("text/plain"), BayesFactor(-Inf)))
+    end
+
+    @testset "NSE propagation by simulation" begin
+        # Two independent bridge estimates per replication: the spread of the log Bayes
+        # factor against the reported NSE, as in the NSE calibration of `nse.jl`.
+        t1 = Skew([0.3, 0.3], LowerTriangular(Matrix(Diagonal([1.5, 1.5]))), 0.7, 0.7, 2.0)
+        t2 = MvT([0.0, 1.0], random_scale(StableRNG(50), 2), 5, -1.0)
+        exact = exact_logz(t1) - exact_logz(t2)
+        nrep = 200
+        err = zeros(nrep)
+        se = zeros(nrep)
+        for r in 1:nrep
+            rng = StableRNG(20_000 + r)
+            e1 = bridgesampling(rng, t1, chains(rng, t1, 500, 4); warn=false)
+            e2 = bridgesampling(rng, t2, chains(rng, t2, 500, 4); warn=false)
+            bf = bayesfactor(e1, e2)
+            err[r] = logbf(bf) - exact
+            se[r] = nse(bf)
+        end
+        ratio = var(err) / mean(abs2, se)
+        z = mean(err) / (std(err) / sqrt(nrep))
+        @info "Bayes factor NSE calibration" ratio z rms_nse = sqrt(mean(abs2, se))
+        @test 0.6 <= ratio <= 1.6
+        @test abs(z) <= 3
+    end
+end
+
+@testset "Posterior probabilities" begin
+    @testset "Exact cases" begin
+        p = posterior_probabilities((; a=LogEvidence(-1.0), b=LogEvidence(-1.0 - log(3))))
+        @test p isa ModelProbabilities
+        @test p[:a] ≈ 0.75 && p[:b] ≈ 0.25
+        @test p[1] == p[:a] && p[2] == p[:b]
+        @test keys(p) == (:a, :b)
+        @test length(p) == 2
+        @test p.nse.a == 0.0 && p.nse[2] == 0.0
+        @test p.prior == (a=0.5, b=0.5)
+        @test p.logevidence.b == -1.0 - log(3)
+        @test_throws KeyError p[:c]
+        @test_throws BoundsError p[3]
+        q = (0.5, 0.3, 0.2)
+        p = posterior_probabilities((;
+            x=LogEvidence(log(q[1]) + 7),
+            y=LogEvidence(log(q[2]) + 7),
+            z=LogEvidence(log(q[3]) + 7),
+        ))
+        @test collect(values(p.probabilities)) ≈ collect(q)
+        @test sum(values(p.probabilities)) ≈ 1
+        # One model.
+        @test posterior_probabilities((; only=LogEvidence(-3.0, 0.1)))[1] == 1.0
+        @test posterior_probabilities((; only=LogEvidence(-3.0, 0.1))).nse[1] == 0.0
+        # A model with log evidence -Inf has probability 0.
+        p = posterior_probabilities((; a=LogEvidence(-Inf), b=LogEvidence(-2.0)))
+        @test p[:a] == 0.0 && p[:b] == 1.0
+    end
+
+    @testset "Prior" begin
+        es = (; a=LogEvidence(-2.0, 0.05), b=LogEvidence(-2.0, 0.05))
+        p = posterior_probabilities(es; prior=(; b=3, a=1))
+        @test p[:a] ≈ 0.25 && p[:b] ≈ 0.75
+        @test p.prior == (a=0.25, b=0.75)
+        @test posterior_probabilities(es; prior=[1, 3]).probabilities == p.probabilities
+        @test collect(
+            values(posterior_probabilities(es; prior=(0.25, 0.75)).probabilities)
+        ) ≈ collect(values(p.probabilities))
+        e3 = (; a=LogEvidence(0.0), b=LogEvidence(log(2)), c=LogEvidence(-1.0))
+        π = (0.2, 0.3, 0.5)
+        x = [log(π[k]) + logevidence(e3[k]) for k in 1:3]
+        p = posterior_probabilities(e3; prior=collect(π))
+        @test collect(values(p.probabilities)) ≈ exp.(x) ./ sum(exp.(x))
+        @test throws_with(ArgumentError, "same") do
+            posterior_probabilities(es; prior=(; a=1, c=1))
+        end
+        @test_throws ArgumentError posterior_probabilities(es; prior=(; a=1, b=1, c=1))
+        @test_throws DimensionMismatch posterior_probabilities(es; prior=[1.0])
+        @test_throws ArgumentError posterior_probabilities(es; prior=[0.0, 1.0])
+        @test_throws ArgumentError posterior_probabilities(es; prior=[-1.0, 2.0])
+        @test_throws ArgumentError posterior_probabilities(es; prior=[Inf, 1.0])
+        @test_throws ArgumentError posterior_probabilities(es; prior=[NaN, 1.0])
+        @test_throws ArgumentError posterior_probabilities(es; prior="uniform")
+    end
+
+    @testset "Input errors" begin
+        @test_throws ArgumentError posterior_probabilities(NamedTuple())
+        @test_throws ArgumentError posterior_probabilities((; a=LogEvidence(0.0), b=1.0))
+        @test throws_with(ArgumentError, "model b failed: the log density") do
+            posterior_probabilities((; a=LogEvidence(0.0), b=failed_estimate()))
+        end
+        @test throws_with(ArgumentError, "every model has log evidence -Inf") do
+            posterior_probabilities((; a=LogEvidence(-Inf), b=LogEvidence(-Inf)))
+        end
+    end
+
+    @testset "Shift invariance" begin
+        es = (;
+            a=LogEvidence(-1.0, 0.05), b=LogEvidence(-2.5, 0.1), c=LogEvidence(0.3, 0.02)
+        )
+        p0 = posterior_probabilities(es)
+        for c in (1e5, -1e5, 1000.0, -1000.0)
+            sh = map(e -> LogEvidence(logevidence(e) + c, nse(e)), es)
+            p = posterior_probabilities(sh)
+            @test all(isfinite, values(p.probabilities))
+            # The shifted log evidences are rounded to about 1e-11 at 1e5.
+            @test collect(values(p.probabilities)) ≈ collect(values(p0.probabilities)) atol =
+                1e-9
+            @test collect(values(p.nse)) ≈ collect(values(p0.nse)) atol = 1e-9
+        end
+    end
+
+    @testset "Delta method against simulation" begin
+        # Independent normal errors on the log evidences; the delta-method standard errors
+        # against the spread of the probabilities over 20000 draws of those errors.
+        ℓ = [0.0, -0.5, -1.2]
+        σ = [0.1, 0.05, 0.15]
+        es = (;
+            a=LogEvidence(ℓ[1], σ[1]), b=LogEvidence(ℓ[2], σ[2]), c=LogEvidence(ℓ[3], σ[3])
+        )
+        p = @test_nowarn posterior_probabilities(es)
+        rng = StableRNG(60)
+        nsim = 20_000
+        P = zeros(nsim, 3)
+        for i in 1:nsim
+            x = ℓ .+ σ .* randn(rng, 3)
+            P[i, :] = exp.(x .- maximum(x)) ./ sum(exp.(x .- maximum(x)))
+        end
+        sim = vec(std(P; dims=1))
+        @info "Delta method: simulated against delta-method SE" sim delta = collect(
+            values(p.nse)
+        )
+        # 20000 draws give the simulated SD to about 0.5%; the delta method is first-order.
+        @test sim ≈ collect(values(p.nse)) rtol = 0.05
+        # With a large NSE the linear approximation fails, and a warning says so.
+        σ = [0.8, 0.05, 0.15]
+        es = (;
+            a=LogEvidence(ℓ[1], σ[1]), b=LogEvidence(ℓ[2], σ[2]), c=LogEvidence(ℓ[3], σ[3])
+        )
+        p = @test_logs (:warn, r"NSE exceeds 0.5") posterior_probabilities(es)
+        for i in 1:nsim
+            x = ℓ .+ σ .* randn(rng, 3)
+            P[i, :] = exp.(x .- maximum(x)) ./ sum(exp.(x .- maximum(x)))
+        end
+        sim = vec(std(P; dims=1))
+        @info "Delta method with an NSE of 0.8" sim delta = collect(values(p.nse))
+        @test maximum(abs.(sim ./ collect(values(p.nse)) .- 1)) > 0.1
+    end
+
+    @testset "show" begin
+        p = posterior_probabilities((;
+            alt=LogEvidence(-146.29, 0.004), null=LogEvidence(-148.94, 0.003)
+        ))
+        s = sprint(show, MIME("text/plain"), p)
+        @test startswith(s, "ModelProbabilities (uniform prior)\n  alt:  0.934")
+        @test occursin("\n  null: 0.0659", s)
+        @test occursin("(NSE)", s)
+        p = posterior_probabilities(
+            (; a=LogEvidence(0.0), b=LogEvidence(0.0)); prior=[1, 3]
+        )
+        s = sprint(show, MIME("text/plain"), p)
+        @test occursin("a: 0.25", s) &&
+            occursin("prior 0.25", s) &&
+            occursin("prior 0.75", s)
+        @test sprint(show, p) == "ModelProbabilities((a = 0.25, b = 0.75))"
+    end
+end
+
+# Normal posterior N(m, s²), with draws of the standardised value z: the expected kernel
+# estimate with bandwidth h is the N(m, s² + h²) density.
+smoothed_normal(m, s, θ0, h) = logpdf(Normal(m, sqrt(s^2 + h^2)), θ0)
+
+@testset "Savage-Dickey" begin
+    @testset "Exact posterior densities" begin
+        rng = StableRNG(70)
+        # (name, posterior, prior, θ0, transform, NSE cap)
+        n, S = length(GP.y), sum(GP.y)
+        cases = (
+            ("normal mean", posterior(NN), Normal(NN.m0, NN.s0), 1.0, :identity, 0.05),
+            ("normal mean, tail", posterior(NN), Normal(NN.m0, NN.s0), 0.3, :identity, 0.1),
+            (
+                "beta-binomial",
+                Beta(BB.a + BB.y, BB.b + BB.n - BB.y),
+                Beta(BB.a, BB.b),
+                0.5,
+                :logit,
+                0.06,
+            ),
+            (
+                "gamma-Poisson",
+                Gamma(GP.α + S, 1 / (GP.β + n)),
+                Gamma(GP.α, 1 / GP.β),
+                1.5,
+                :log_lower,
+                0.05,
+            ),
+            (
+                "gamma-Poisson, negated",
+                -Gamma(GP.α + S, 1 / (GP.β + n)),
+                -Gamma(GP.α, 1 / GP.β),
+                -1.5,
+                :log_upper,
+                0.05,
+            ),
+        )
+        for (name, post, prior, θ0, transform, cap) in cases
+            @testset "$name" begin
+                d = rand(rng, post, 1000, 4)
+                sd = @test_nowarn savagedickey(d, prior, θ0)
+                exact = logpdf(prior, θ0) - logpdf(post, θ0)
+                @test sd isa SavageDickeyEstimate && sd isa AbstractBayesFactor
+                @test sd.transform === transform
+                @test sd.support == extrema(prior)
+                @test sd.logprior == logpdf(prior, θ0)
+                @test sd.logbf ≈ sd.logprior - sd.logposterior
+                @test sd.prior === nothing
+                @test isempty(sd.flags) && sd.failure === nothing
+                @test sd.posterior.ndraws == 4000 && sd.posterior.nchains == 4
+                @test nse(sd) == sd.posterior.nse
+                @test nse(sd) <= cap
+                @test abs(logbf(sd) - exact) <= 5 * nse(sd) + 0.01
+            end
+        end
+        # A vector is one chain; inv keeps the diagnostics.
+        d = rand(rng, posterior(NN), 2000)
+        sd = savagedickey(d, Normal(NN.m0, NN.s0), 1.0)
+        @test sd.posterior.nchains == 1
+        b = inv(sd)
+        @test logbf(b) == -logbf(sd) && nse(b) == nse(sd)
+        @test b.models == ("null", "alternative")
+        @test b.posterior == sd.posterior && b.logposterior == sd.logposterior
+        @test logbf(inv(b)) == logbf(sd)
+    end
+
+    @testset "NSE calibration" begin
+        # Monte Carlo error only: each estimate is compared with the expected kernel
+        # estimate at its own bandwidth, which removes the smoothing bias.
+        nrep = 200
+        m, s, θ0 = 1.0, 0.5, 1.25
+        prior = Normal(0, 2)
+        cases = (
+            (
+                "normal, iid",
+                rng -> m .+ s .* randn(rng, 500, 4),
+                (sd, h) -> smoothed_normal(m, s, θ0, h),
+            ),
+            (
+                "normal, AR(1), ϕ = 0.9",
+                rng -> m .+ s .* ar1(rng, 1000, 4, 1, 0.9)[:, :, 1],
+                (sd, h) -> smoothed_normal(m, s, θ0, h),
+            ),
+            (
+                "beta, logit scale, iid",
+                rng -> rand(rng, Beta(9, 16), 500, 4),
+                (sd, h) -> begin
+                    # Expected kernel estimate on the logit scale by quadrature, then the
+                    # Jacobian at θ₀.
+                    u0 = logit(0.3)
+                    fU(u) =
+                        logpdf(Beta(9, 16), logistic(u)) - log1pexp(-u) - log1pexp(u)
+                    lk(u) = fU(u) + logpdf(Normal(u0, h), u)
+                    logquad(lk; centre=u0, scale=h, h=0.01) + log(1 / 0.3 + 1 / 0.7)
+                end,
+            ),
+        )
+        for (name, gen, smoothed) in cases
+            @testset "$name" begin
+                beta = startswith(name, "beta")
+                err = zeros(nrep)
+                se = zeros(nrep)
+                for r in 1:nrep
+                    rng = StableRNG(30_000 + r)
+                    d = gen(rng)
+                    sd = savagedickey(
+                        d, beta ? Beta(2, 3) : prior, beta ? 0.3 : θ0; warn=false
+                    )
+                    err[r] = sd.logposterior - smoothed(sd, sd.posterior.bandwidth)
+                    se[r] = nse(sd)
+                end
+                ratio = var(err) / mean(abs2, se)
+                z = mean(err) / (std(err) / sqrt(nrep))
+                @info "Savage-Dickey NSE calibration: $name" ratio z rms_nse = sqrt(
+                    mean(abs2, se)
+                )
+                @test 0.6 <= ratio <= 1.6
+                @test abs(z) <= 3
+            end
+        end
+    end
+
+    @testset "Smoothing bias report" begin
+        prior = Normal(0, 3)
+        # The change between h/2 and 2h grows, and the effective number of draws under the
+        # kernel falls, when the null value is in a tail or the sample is small.
+        report(n, θ0) = map(1:30) do r
+            sd = savagedickey(randn(StableRNG(40_000 + r), n, 4), prior, θ0; warn=false)
+            return (abs(sd.posterior.sensitivity), sd.posterior.kish)
+        end
+        central = report(1000, 0.0)
+        tail = report(1000, 2.5)
+        small = report(50, 0.0)
+        Δ(x) = mean(first, x)
+        kish(x) = mean(last, x)
+        @info "Bandwidth sensitivity |Δ| and Kish number" central = (
+            Δ(central), kish(central)
+        ) tail = (Δ(tail), kish(tail)) small = (Δ(small), kish(small))
+        @test Δ(tail) > 2 * Δ(central)
+        @test Δ(small) > 2 * Δ(central)
+        @test kish(tail) < kish(central) / 5
+        @test kish(small) < kish(central) / 5
+
+        # The sensitivity against the exact bias. N(0, 1) posterior, 500000 draws, fixed
+        # bandwidths: the expected kernel estimate is the N(0, 1 + h²) density, so the
+        # expected change between h/2 and 2h is known, and the actual error of log f̂
+        # against the exact density is mostly bias.
+        d = randn(StableRNG(71), 500_000)
+        for θ0 in (0.0, 2.0), h in (0.2, 0.3, 0.4)
+            sd = savagedickey(d, prior, θ0; bandwidth=h, warn=false)
+            U = reshape(d, :, 1)
+            noise = hypot(
+                BayesFactors._kde(U, θ0, h / 2).nse, BayesFactors._kde(U, θ0, 2h).nse
+            )
+            expected = smoothed_normal(0, 1, θ0, h / 2) - smoothed_normal(0, 1, θ0, 2h)
+            @test abs(sd.posterior.sensitivity - expected) <= 5 * noise + 0.002
+            actual = sd.logposterior - logpdf(Normal(), θ0)
+            @test abs(actual) > 5 * nse(sd)
+            # For small h the bias is −sensitivity/3.75. At h = 0.4 the h² law is off by up
+            # to 40%, but the sign and size still track. (At h = 0.8, with 2h beyond the
+            # posterior's own scale, the ratio falls to 0.3 at θ0 = 2.)
+            ratio = (-sd.posterior.sensitivity / 3.75) / actual
+            @info "Smoothing bias at θ0 = $θ0, h = $h" actual estimate =
+                -sd.posterior.sensitivity / 3.75 ratio
+            @test 0.5 <= ratio <= 2
+        end
+    end
+
+    @testset "Diagnostics" begin
+        prior = Normal(0, 3)
+        # Healthy: quiet.
+        sd = @test_nowarn savagedickey(randn(StableRNG(72), 1000, 4), prior, 0.5)
+        @test isempty(sd.flags)
+        # A bandwidth far too wide: the smoothing flag.
+        sd = @test_logs (:warn, r"depends on the bandwidth") savagedickey(
+            randn(StableRNG(72), 1000, 4), prior, 0.0; bandwidth=1.0
+        )
+        @test sd.flags == [:smoothing]
+        @test sd.posterior.sensitivity > 8 * sd.posterior.nse
+        # Two narrow modes: the rule-of-thumb bandwidth follows the overall spread and
+        # flattens the peak at the null value.
+        rng = StableRNG(73)
+        d = [(rand(rng) < 0.5 ? -2.0 : 2.0) + 0.3 * randn(rng) for _ in 1:1000, _ in 1:4]
+        sd = @test_logs (:warn, r"depends on the bandwidth") savagedickey(d, prior, -2.0)
+        @test sd.flags == [:smoothing]
+        # Few draws near the null value: the Kish flag, with the NSE flag.
+        sd = @test_logs (:warn, r"large numerical standard error") (
+            :warn, r"few posterior draws"
+        ) savagedickey(randn(StableRNG(74), 50, 4), prior, 2.0)
+        @test sd.flags == [:nse, :kish]
+        @test sd.posterior.kish < 30
+        # The NSE flag alone.
+        sd = @test_logs (:warn, r"large numerical standard error") savagedickey(
+            randn(StableRNG(75), 1000, 4), prior, 2.5
+        )
+        @test sd.flags == [:nse]
+        # warn = false records the flags without warnings.
+        sd = @test_nowarn savagedickey(randn(StableRNG(74), 50, 4), prior, 2.0; warn=false)
+        @test sd.flags == [:nse, :kish]
+        # Thresholds are keywords.
+        sd = savagedickey(
+            randn(StableRNG(75), 1000, 4), prior, 2.5; nse_limit=1.0, warn=false
+        )
+        @test isempty(sd.flags)
+    end
+
+    @testset "Prior draws against the exact prior" begin
+        rng = StableRNG(76)
+        cases = (
+            ("normal", posterior(NN), Normal(NN.m0, NN.s0), 1.0, (-Inf, Inf)),
+            ("beta, logit scale", Beta(9, 16), Beta(2, 3), 0.5, (0, 1)),
+            ("gamma, log scale", Gamma(24, 1 / 14), Gamma(3, 0.5), 1.5, (0, Inf)),
+        )
+        for (name, post, prior, θ0, support) in cases
+            @testset "$name" begin
+                d = rand(rng, post, 1000, 4)
+                pd = rand(rng, prior, 20_000)
+                exact = savagedickey(d, prior, θ0; warn=false)
+                sd = @test_nowarn savagedickey(d, pd, θ0; support)
+                @test sd.prior isa NamedTuple
+                @test sd.prior.ndraws == 20_000 && sd.prior.nchains == 1
+                # Same posterior draws and bandwidth: the difference is the prior estimate.
+                @test sd.posterior == exact.posterior
+                @test nse(sd) ≈ hypot(nse(exact), sd.prior.nse)
+                @test sd.prior.nse <= 0.03
+                @test abs(sd.logprior - logpdf(prior, θ0)) <= 5 * sd.prior.nse + 0.01
+                @test abs(logbf(sd) - logbf(exact)) <= 5 * sd.prior.nse + 0.01
+            end
+        end
+        # A Cauchy prior: the rule-of-thumb bandwidth, from the IQR, is about twice too
+        # wide for the sharp peak of the prior at the null value. Over 40 sets of 20000
+        # prior draws the bias of the log prior density (about −0.03) exceeds its NSE
+        # (about 0.014); the sensitivity reports a bias of the right size, and half the
+        # bandwidth reduces it. The smoothing flag fires on only some of the sets.
+        prior = Cauchy(0, 0.7)
+        d = rand(rng, Normal(0.3, 0.2), 200, 4)
+        res = map(1:40) do r
+            pd = rand(StableRNG(50_000 + r), prior, 20_000)
+            sd = savagedickey(d, pd, 0.0; support=(-Inf, Inf), warn=false)
+            half = savagedickey(
+                d, pd, 0.0; support=(-Inf, Inf), prior_bandwidth=sd.prior.bandwidth / 2
+            )
+            err(x) = x.logprior - logpdf(prior, 0.0)
+            return (;
+                err=err(sd),
+                nse=sd.prior.nse,
+                Δ=sd.prior.sensitivity,
+                half=err(half),
+                flagged=:prior_smoothing in sd.flags,
+            )
+        end
+        bias = mean(r -> r.err, res)
+        rms = sqrt(mean(r -> r.nse^2, res))
+        @info "Cauchy prior draws" bias rms_nse = rms sensitivity_estimate =
+            -mean(r -> r.Δ, res) / 3.75 bias_half = mean(r -> r.half, res) flag_rate = mean(
+            r -> r.flagged, res
+        )
+        @test bias < -1.5 * rms
+        @test 0.5 <= (-mean(r -> r.Δ, res) / 3.75) / bias <= 2
+        @test abs(mean(r -> r.half, res)) < abs(bias)
+        # Prior draws in chains; a fixed prior bandwidth.
+        d = rand(rng, Beta(9, 16), 1000, 4)
+        pd = rand(rng, Beta(2, 3), 5000, 4)
+        sd = savagedickey(d, pd, 0.5; support=(0, 1), prior_bandwidth=0.1, warn=false)
+        @test sd.prior.nchains == 4 && sd.prior.bandwidth == 0.1
+        s = sprint(show, MIME("text/plain"), sd)
+        @test occursin(r"log prior density at θ₀:     0\.\d+ ± \S+ \(NSE\)", s)
+        @test occursin("prior: 20000 draws in 4 chains, logit scale", s)
+        # The support is required.
+        @test_throws UndefKeywordError savagedickey(d, pd, 0.5)
+    end
+
+    @testset "Errors and failures" begin
+        rng = StableRNG(77)
+        beta = rand(rng, Beta(9, 16), 500, 2)
+        gam = rand(rng, Gamma(24, 1 / 14), 500, 2)
+        # Null on the boundary: points to bridge sampling.
+        for (d, prior, θ0) in
+            ((beta, Beta(2, 3), 0.0), (beta, Beta(2, 3), 1.0), (gam, Gamma(3, 0.5), 0.0))
+            @test throws_with(ArgumentError, "boundary") do
+                savagedickey(d, prior, θ0)
+            end
+            @test throws_with(ArgumentError, "bridgesampling") do
+                savagedickey(d, prior, θ0)
+            end
+        end
+        @test throws_with(ArgumentError, "boundary") do
+            savagedickey(gam, rand(rng, 1000), 0.0; support=(0, Inf))
+        end
+        # Outside the support.
+        @test throws_with(ArgumentError, "outside the support") do
+            savagedickey(beta, Beta(2, 3), 1.5)
+        end
+        @test throws_with(ArgumentError, "outside the support") do
+            savagedickey(gam, Gamma(3, 0.5), -1.0)
+        end
+        @test throws_with(ArgumentError, "outside the support") do
+            savagedickey(gam, truncated(Normal(); lower=0.5), 0.2)
+        end
+        # A one-sided truncation gives a log scale above its bound.
+        sd = savagedickey(gam, truncated(Normal(1, 1); lower=0.5), 1.5; warn=false)
+        @test sd.transform === :log_lower && sd.support == (0.5, Inf)
+        # Zero and infinite prior density inside the support.
+        gap = MixtureModel([Uniform(0, 1), Uniform(2, 3)])
+        @test throws_with(ArgumentError, "prior log density at θ0 = 1.5 is -Inf") do
+            savagedickey(rand(rng, gap, 100), gap, 1.5)
+        end
+        spike = MixtureModel([Normal(), Beta(0.5, 0.5)])
+        @test throws_with(ArgumentError, "is Inf") do
+            savagedickey(randn(rng, 100), spike, 0.0)
+        end
+        # A discrete prior.
+        @test throws_with(ArgumentError, "not a continuous distribution") do
+            savagedickey(gam, Distributions.Poisson(2.0), 1.5)
+        end
+        # Zero bandwidth: constant draws, or more than half of them equal.
+        @test throws_with(ArgumentError, "bandwidth for the posterior draws is zero") do
+            savagedickey(fill(0.3, 100), Normal(), 0.0)
+        end
+        tied = vcat(fill(0.3, 80), randn(rng, 20))
+        @test throws_with(ArgumentError, "bandwidth for the posterior draws is zero") do
+            savagedickey(tied, Normal(), 0.0)
+        end
+        @test throws_with(ArgumentError, "bandwidth for the prior draws is zero") do
+            savagedickey(randn(rng, 100), fill(1.0, 100), 0.0; support=(-Inf, Inf))
+        end
+        @test savagedickey(tied, Normal(), 0.0; bandwidth=0.2, warn=false) isa
+            SavageDickeyEstimate
+        @test_throws ArgumentError savagedickey(
+            randn(rng, 100), Normal(), 0.0; bandwidth=0.0
+        )
+        @test_throws ArgumentError savagedickey(
+            randn(rng, 100), Normal(), 0.0; bandwidth=-1
+        )
+        @test_throws ArgumentError savagedickey(
+            randn(rng, 100), Normal(), 0.0; bandwidth=:scott
+        )
+        # Draws outside or on the boundary of the support, non-finite, or too few.
+        @test throws_with(ArgumentError, "2 of the posterior draws lie on the boundary") do
+            savagedickey(vcat(beta[:, 1], [0.0, 1.2]), Beta(2, 3), 0.5)
+        end
+        @test throws_with(ArgumentError, "not finite") do
+            savagedickey(vcat(randn(rng, 20), NaN), Normal(), 0.0)
+        end
+        @test throws_with(ArgumentError, "at least 10 draws") do
+            savagedickey(randn(rng, 9, 4), Normal(), 0.0)
+        end
+        @test savagedickey(randn(rng, 10, 4), Normal(), 0.0; warn=false) isa
+            SavageDickeyEstimate
+        # Bad support or null value.
+        @test_throws ArgumentError savagedickey(
+            randn(rng, 100), Normal(), 0.0; support=(1, 0)
+        )
+        @test_throws ArgumentError savagedickey(randn(rng, 100), Normal(), NaN)
+        @test_throws ArgumentError savagedickey(randn(rng, 100), Normal(), Inf)
+        # The null value far from every draw: a failed estimate, NaN with a reason.
+        d = randn(rng, 1000, 4)
+        sd = @test_logs (:warn, r"failed") savagedickey(d, Normal(0, 10), 8.0)
+        @test isnan(logbf(sd)) && isnan(nse(sd))
+        @test occursin("bandwidths from the nearest of the posterior draws", sd.failure)
+        @test sd.flags == [:failed]
+        @test isnan(sd.logposterior)
+        @test occursin("failed", sprint(show, MIME("text/plain"), sd))
+        sd = savagedickey(d, randn(rng, 1000) .+ 50, 0.0; support=(-Inf, Inf), warn=false)
+        @test isnan(logbf(sd))
+        @test occursin("nearest of the prior draws", sd.failure)
+        # Just inside the limit of 4 bandwidths it is an estimate, with flags.
+        h = sd.posterior.bandwidth
+        sd = savagedickey(d, Normal(0, 10), maximum(d) + 3.9 * h; warn=false)
+        @test isfinite(logbf(sd))
+        @test :kish in sd.flags
+    end
+
+    @testset "show" begin
+        d = rand(StableRNG(78), Beta(9, 16), 1000, 4)
+        sd = savagedickey(d, Beta(2, 3), 0.5)
+        s = sprint(show, MIME("text/plain"), sd)
+        @test startswith(
+            s, "SavageDickeyEstimate: alternative over null (θ₀ = 0.5)\n  log BF: "
+        )
+        @test occursin("95% numerical error", s)
+        @test occursin("log prior density at θ₀:     0.4054651081 (exact)", s)
+        @test occursin("log posterior density at θ₀: ", s)
+        @test occursin("posterior: 4000 draws in 4 chains, logit scale, bandwidth", s)
+        @test occursin("effective draws under the kernel, log density changes by", s)
+        @test !occursin("flags", s)
+        @test startswith(sprint(show, sd), "SavageDickeyEstimate(")
+    end
+end
+
+@testset "Three routes to one Bayes factor" begin
+    # M₁: y ~ N(μ, σ²), μ | σ² ~ N(0, σ² v0), σ² ~ InvGamma(a0, b0). M₀: μ = 0 and
+    # σ² ~ InvGamma(a0 + 1/2, b0), which is the prior of σ² under M₁ given μ = 0, so the
+    # Savage-Dickey ratio is the Bayes factor. Closed form, bridge sampling of both
+    # models, and Savage-Dickey on the μ draws of M₁.
+    y = [0.92, -0.31, 1.47, 0.18, 0.66, -0.85, 1.12, 0.40, 0.05, 1.83, -0.22, 0.71]
+    n = length(y)
+    v0, a0, b0 = 1.0, 2.0, 2.0
+    m1 = NIGRegression(y, ones(n, 1), [0.0], fill(v0, 1, 1), a0, b0)
+    m0 = NullVariance(y, a0 + 0.5, b0)
+    exact = exact_logz(m1) - exact_logz(m0)
+    # Marginal prior and posterior of μ under M₁: scaled t distributions.
+    (; mn, Vn, an, bn) = posterior_params(m1)
+    prior = 0 + sqrt(b0 * v0 / a0) * TDist(2 * a0)
+    post = mn[1] + sqrt(bn * Vn[1, 1] / an) * TDist(2 * an)
+    @test logpdf(prior, 0.0) - logpdf(post, 0.0) ≈ exact atol = 1e-10
+
+    rng = StableRNG(79)
+    θ1 = draws(rng, m1, 1000, 4)
+    e1 = bridgesampling(rng, m1, θ1; warn=false)
+    e0 = bridgesampling(rng, m0, draws(rng, m0, 1000, 4); warn=false)
+    bf = bayesfactor(e1, e0)
+    sd = @test_nowarn savagedickey(θ1[:, :, 1], prior, 0.0)
+    @info "Three routes" exact bridge = (logbf(bf), nse(bf)) savage_dickey = (
+        logbf(sd), nse(sd)
+    )
+    @test nse(bf) <= 0.02
+    @test abs(logbf(bf) - exact) <= 5 * nse(bf) + 0.01
+    @test nse(sd) <= 0.1
+    @test abs(logbf(sd) - exact) <= 5 * nse(sd) + 0.01
+    @test abs(logbf(sd) - logbf(bf)) <= 5 * hypot(nse(sd), nse(bf)) + 0.01
+end
