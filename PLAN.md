@@ -22,6 +22,7 @@ One pull request each, in this order.
 - [x] 8. Textbook data sets in the R fixtures (section 7)
 - [x] 9. Cross-check of the evidence layer against R's bridgesampling (section 7)
 - [x] 10. Review fixes: evidence layer, comparison layer and Savage-Dickey
+- [x] 12. Review fixes: Turing extension
 - [ ] 13. Release: delete this file, check the registration list in section 8
 
 After the release, in other repositories: a companion script and a lecture section for
@@ -389,7 +390,8 @@ v0 = OnlyAccsVarInfo(VectorValueAccumulator(), PriorDistributionAccumulator(),
                      RawValueAccumulator(true))
 _, v0 = init!!(model, v0, FromChain(chain, 1, 1), LinkAll())
 # error if a prior in get_priors(v0) is discrete, or if the chain has a parameter that no
-# name in get_raw_values(v0) subsumes or is subsumed by (`:=` names are included)
+# name in get_raw_values(v0) subsumes or is subsumed by (`:=` names are included), or if a
+# chain key holds another number of values than the tilde variables it subsumes, at any draw
 ldf = LogDensityFunction(model, getlogjoint_internal, v0)
 
 vi0 = OnlyAccsVarInfo(LogPriorAccumulator(), LogJacobianAccumulator(),
@@ -402,11 +404,13 @@ for j in 1:nchains, i in 1:niters              # positional, whatever the chain'
 end
 # logdensity(ldf, θ[i, j, :]) against lp[i, j] at 10 draws spread over the chains
 bridgesampling(rng, CheckedLogDensity(ldf, model, vi0), θ; logdensities = lp, kwargs...)
+# a caller's `logdensities` would override lp: every model-and-chain method rejects it first
 ```
 
 `FromChain(chain, i, j)` wraps `InitFromParams(chain, i, j, nothing)`: it names the variable
 when the chain has no value for it or stores `missing`, and converts continuous scalars and
-vectors to the distribution's float type (cost, below). `CheckedLogDensity` evaluates a
+vectors to the distribution's float type, at least `Float64` (cost, below; a `Float32`
+prior rounded `Float64` draws before milestone 12). `CheckedLogDensity` evaluates a
 proposal draw through `InitFromVector(x, ldf)` with the same accumulators, so that a draw at
 which the model has other variables is an error.
 
@@ -439,17 +443,29 @@ What the design depends on, each **[O]** unless marked:
   ignored. A chain sampled with σ, used with `fix(model, (; σ = 1.0))`, gave numbers; only
   the stored `logjoint` differed. The extension compares `FlexiChains.parameters(chain)` with
   the names in `get_raw_values(v0)` using `subsumes` in both directions, so a chain key `x`
-  matches model variables `x[1]` and `x[2]`.
+  matches model variables `x[1]` and `x[2]`. That alone let a chain key `x` with two values
+  pass for a model that uses only `x[1]`. Since milestone 12 the number of values under each
+  chain key is compared, at every draw, with the values of the tilde variables
+  (`keys(get_priors(v0))`, which leaves out `:=` names) that it subsumes, read from
+  `get_raw_values(v0)`; only real numbers and real arrays are counted (an `LKJCholesky`
+  draw, a `Cholesky`, is not). Turing stores contiguous elements under one key (`x` for
+  `x[1:2]`, `A` for `A[i, j]`) and a vector with gaps under one key per element (`x[1]`,
+  `x[3]`), so the counts match for chains that Turing produced **[O]**.
 - FlexiChains' own `reevaluate` cannot be used. It hard-codes `UnlinkAll()` (L424), so
   `logjoint(model, chain)` gives constrained-space densities without the Jacobian **[R]**.
 - `get_vector_params` returns the accumulator's own buffer and `reset` keeps it
   (`vector_params.jl` L89-92, L140), so each row is copied.
 - Stored `logjoint`: Turing stores it under `FlexiChains.Extra(:logjoint)`. The recomputed
   `getlogjoint(vi)` is compared at every draw, since it costs nothing extra, with
-  `|r − s| ≤ 1e-8 max(1, |s|)`; draws whose stored value is `missing` are skipped, and a
-  chain without the key is not checked. Within the tolerance in every case tried (0 in the
-  spike); a change of `1e-6` at one draw fires, a relative change of `1e-10` does not. With
-  one data point changed, every draw differs.
+  `|r − s| ≤ min(1e-8 max(1, |s|), 1e-4)`; draws whose stored value is `missing` are
+  skipped, and a chain without the key is not checked. A stored value that is not finite is
+  an error before any comparison (`Inf ≤ Inf` let `+Inf` pass). The cap is from milestone 12:
+  without it a log joint near 1e9 admitted a difference of 10. The difference was exactly 0
+  in the spike and on NUTS chains of 500 draws with log joints from −40 to −28,000 **[O]**,
+  so the cap rejects no honest chain unless one rounding unit of `s` exceeds `1e-4`
+  (`|s|` above about 1e12) and Turing's computation of `s` differs from the extension's. A
+  change of `1e-6` at one draw fires, a relative change of `1e-10` does not, and at a log
+  joint near −1e9 a change of `1e-3` fires. With one data point changed, every draw differs.
 - Spot check: `logdensity(ldf, θ[i, j, :])` against `lp[i, j]` at 10 draws spread over all
   chains, same tolerance. It fires for a model that calls `rand` outside a tilde statement
   when the chain has no stored `logjoint`; with one, the `logjoint` check fires first.
@@ -467,8 +483,13 @@ What the design depends on, each **[O]** unless marked:
   at the first draw fails the variable check. At a proposal draw, `logdensity(ldf, x)`
   silently drops the variable's prior term. `CheckedLogDensity` makes each of these an
   `ArgumentError`, tested with posterior draws on one side of `c` and proposal draws on the
-  other. Not detected: a model whose variables stay the same but whose supports change with
-  a parameter.
+  other. Sizes (milestone 12): a vector whose length changes between posterior draws fails
+  the count check above; a `DimensionMismatch` from a distribution, at a posterior draw (a
+  chain value of another size than the model's distribution) or at a proposal draw (a size
+  that depends on a parameter), becomes an `ArgumentError` too. Not detected: a model whose
+  variables stay the same but whose supports change with a parameter.
+- Empty chains (no iterations or no chains) are an `ArgumentError`; they were a
+  `BoundsError` before milestone 12.
 - Every DynamicPPL name used is exported by DynamicPPL 0.42.14. `using DynamicPPL` clashes
   with `Base.split` (`src/DynamicPPL.jl` L81), so the extension imports names explicitly.
   Distributions, a dependency of the package since milestone 5, is loaded with
@@ -477,7 +498,8 @@ What the design depends on, each **[O]** unless marked:
   rest of the model runs with dynamic dispatch. A model with 300 observations in a loop,
   4 × 2000 NUTS draws: the extraction loop took 1.2 s warm (NUTS itself 0.5 s); with a
   `NamedTuple` of the same values, 0.03 s. Converting each value to a type inferred from its
-  distribution (`float(eltype(d))`, or a `Vector` of it) brings the whole extraction to 0.11 s
+  distribution (`float(eltype(d))` promoted to at least `Float64`, or a `Vector` of it)
+  brings the whole extraction to 0.11 s
   warm, 1.1 s on the first call. The same model with `y ~ MvNormal(...)` takes 0.12 s.
   Proposal draws through `CheckedLogDensity` cost about 1.2 times `logdensity(ldf, x)`.
 - Ambiguities: methods for `(model, ::AbstractArray{<:Real})` exist only to resolve
@@ -489,7 +511,14 @@ What the design depends on, each **[O]** unless marked:
 `using Turing, BayesFactors` loads the extension: in an environment whose only dependencies
 are Turing and BayesFactors it loads, and `using DynamicPPL` fails ("Package DynamicPPL not
 found in current path") **[O]**. `test/turing/Project.toml` lists DynamicPPL and
-FlexiChains because the tests name them.
+FlexiChains because the tests name them; the loading test runs `using Turing, BayesFactors`
+in a fresh process, so the test file's own imports do not load the extension for it.
+
+The keyword `logdensities` is an `ArgumentError` on every model-and-chain method (milestone
+12), the FlexiChains 0.7 one included: the core method's keywords come after
+`logdensities = lp`, so a caller's value replaced the recomputed log densities after every
+check. The chain's stored `logjoint` lacks the log-Jacobian; as `logdensities` it gave a
+log evidence of 0.23 for `x ~ Exponential()` (exact 0) **[O]**.
 
 Other chain types are an `ArgumentError` that names the type: an `MCMCChains.Chains`, which
 Turing 0.49.1 still returns with `chain_type = MCMCChains.Chains` once MCMCChains 7.8.1 is
@@ -521,7 +550,10 @@ For the Turing docs page (milestone 7):
 
 - The method is documented in a "Turing models" section of the `bridgesampling` docstring,
   so the docs build does not load Turing. A Turing page should use plain `julia` blocks, not
-  `@example`, unless Turing is added to `docs/Project.toml`.
+  `@example`, unless Turing is added to `docs/Project.toml`. Open after milestone 12: that
+  section, in `src/bridge.jl`, still says that the keywords are passed on and gives the
+  tolerance as relative `1e-8`; `logdensities` is now an error and the tolerance is capped
+  at `1e-4`. Milestone 12 did not touch `src/`.
 - The README example in section 2 runs as written; both evidences are finite with no flags
   and NSE below 0.02. With one thread `MCMCThreads()` warns that chains run serially. On
   Julia 1.10.14 it gives log evidences −41.785 ± 0.0015 (null) and −42.341 ± 0.0025 (alt),
@@ -529,13 +561,18 @@ For the Turing docs page (milestone 7):
   evidence for an effect needs a larger shift or more data **[O]**.
 - Points for users: pass the model object that was sampled, with the same data; a chain of
   another type, discrete latent variables and `setthreadsafe` are errors; fixed variables
-  have no prior term; `:=` quantities are ignored; thinning and relabelling do not matter;
+  have no prior term; `:=` quantities are ignored; relabelling does not matter, and a
+  thinned chain is accepted as another set of draws; `logdensities` is an error;
   `Binomial(n, p; check_args = false)` for a Beta-distributed `p` under NUTS.
 - Done in milestone 7: `docs/src/turing.md` shows the example with static output pasted
   from a run on Julia 1.10.14, and adds `savagedickey(Array(chain1[@varname(μ)]),
   Normal(0, 1), 0.0)`, log BF −0.537 ± 0.050 against −0.556 ± 0.003 from bridge sampling.
   The "README example" test in `test/turing/evidence.jl` runs the same code, Savage-Dickey
   included; the output is the same with 1 and 4 threads **[O]**.
+- Milestone 12: the test also checks both evidences against quadrature over `log σ`, with
+  `μ` integrated out analytically for the alternative: −41.785655 (null) and −42.344239
+  (alt), log BF −0.558584; a two-dimensional grid over `(μ, log σ)` agrees to 2e-12. The
+  estimates are within 0.5 and 1.4 NSE of these **[O]**.
 
 ### Spike (milestone 2)
 
@@ -583,9 +620,16 @@ and a hand-written unconstrained log density, through the extracted `lp`,
 | `k ~ Poisson`, `j ~ filldist(Bernoulli)` | `ArgumentError` naming k and j |
 | `setthreadsafe(model, true)` | `ArgumentError`; `setthreadsafe(model, false)` works |
 | variables that depend on a parameter, at posterior or proposal draws | `ArgumentError` |
+| milestone 12: `Normal(0f0, 1f0)` and `filldist` of it, `Float64` draws | correct; draws not rounded |
+| milestone 12: `@addlogprob!` with and without its normalising constant | correct; without it, `lp` and the log evidence are higher by `log(2π)/2`, no error |
+| milestone 12: chain `x` with two values, model uses `x[1]`; three values for two | `ArgumentError` |
+| milestone 12: vector length changes between posterior draws, or at proposal draws | `ArgumentError` |
+| milestone 12: `MvNormal` of size 2 against a chain value of size 3, and the reverse | `ArgumentError` |
 
 Each guard has a firing and a quiet test in the same file: missing variable, extra chain
-variable, stored `logjoint`, spot check, unsupported chain types. End to end
+variable, value counts, stored `logjoint` (including non-finite and `missing` entries and
+the cap at a log joint near −1e9), spot check, empty chain, `logdensities`, unsupported
+chain types. End to end
 (`test/turing/evidence.jl`): NUTS, 4 × 2000 draws, on the three spike models and a
 normal-inverse-gamma regression with three coefficients and 30 observations, each within
 `5·nse + 0.01` of the exact value with `nse ≤ 0.02` and no flags; and the README example

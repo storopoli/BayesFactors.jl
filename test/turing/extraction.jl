@@ -129,6 +129,49 @@ end
     return y ~ Normal(μ + 0.01 * rand(), 1.0)
 end
 
+# Log evidence 0: the model has no data.
+@model positive() = x ~ Exponential()
+
+# Uses x[1] only; a chain with a two-element x has a value that the model ignores.
+@model function firstonly(y)
+    x = Vector{Float64}(undef, 1)
+    x[1] ~ Exponential(2.0)
+    return y ~ Normal(x[1], 1.0)
+end
+
+# The size of b depends on the sign of a.
+@model function varsize()
+    a ~ Normal()
+    k = a > 0 ? 2 : 3
+    return b ~ MvNormal(zeros(k), 1.0)
+end
+@model mvnormal(k) = x ~ MvNormal(zeros(k), 1.0)
+
+@model function float32prior(y)
+    μ ~ Normal(0.0f0, 1.0f0)
+    z ~ filldist(Normal(0.0f0, 1.0f0), 2)
+    for i in eachindex(y)
+        y[i] ~ Normal(μ + z[1] - z[2], 0.01)
+    end
+end
+
+# The likelihood of y ~ Normal(μ, 1) added by hand, with and without its constant.
+@model function addlogprob(y)
+    μ ~ Normal()
+    @addlogprob! logpdf(Normal(μ, 1.0), y)
+end
+@model function addlogprob_unnormalised(y)
+    μ ~ Normal()
+    @addlogprob! -(y - μ)^2 / 2
+end
+
+# A large constant in the log joint.
+@model function offset(y)
+    μ ~ Normal()
+    y ~ Normal(μ, 1.0)
+    @addlogprob! -1e9
+end
+
 @testset "Extraction suite" begin
     @testset "Elementwise and vector-valued variables" begin
         xs = [[0.5, 1.5], [1.0, 2.0], [0.2, 0.7]]
@@ -280,6 +323,109 @@ end
         @test nse(e1) === nse(e2)
     end
 
+    @testset "Float32 prior parameters" begin
+        # The draws are Float64 and must not be rounded to the Float32 of the priors:
+        # rounded, they changed the log joint by more than the tolerance.
+        y = [0.31, 0.29, 0.305]
+        draws = [
+            (0.3 + 0.001 * sin(i), [0.1 + 0.01 * cos(i), 0.1 + 0.01 * sin(2i)]) for i in 1:5
+        ]
+        @test all(d -> Float64(Float32(d[1])) != d[1], draws)
+        # `filldist` builds an MvNormal with Float32 parameters, which Distributions
+        # evaluates partly in Float32: its term is taken from Distributions, at the
+        # Float64 draw.
+        function expect(i, _)
+            μ, z = draws[i]
+            lp =
+                lnormal(μ, 0.0, 1.0) +
+                logpdf(filldist(Normal(0.0f0, 1.0f0), 2), z) +
+                sum(yk -> lnormal(yk, μ + z[1] - z[2], 0.01), y)
+            return [μ; z], lp
+        end
+        m = float32prior(y)
+        c = knownchain(m, [(; μ, z) for (μ, z) in draws])
+        ex = test_extraction(m, c, expect)
+        @test ex.θ[:, 1, :] == stack(d -> [d[1]; d[2]], draws; dims=1)
+    end
+
+    @testset "@addlogprob!" begin
+        # The term enters the log density as written: with its normalising constant it
+        # is the likelihood of y ~ Normal(μ, 1); without, every log density and the log
+        # evidence are higher by log(2π)/2, and nothing detects it.
+        y = 0.7
+        μs = [0.3, -0.2, 1.1]
+        expect(i, _) = [μs[i]], lnormal(μs[i], 0.0, 1.0) + lnormal(y, μs[i], 1.0)
+        m = addlogprob(y)
+        ex = test_extraction(m, knownchain(m, [(; μ) for μ in μs]), expect)
+        mu = addlogprob_unnormalised(y)
+        exu = extract(mu, knownchain(mu, [(; μ) for μ in μs]))
+        @test exu.θ == ex.θ
+        @test exu.lp ≈ ex.lp .+ log(2π) / 2 rtol = 1e-12
+        # Exact posterior draws: μ | y ~ Normal(y/2, 1/√2), evidence Normal(0, √2) at y.
+        μ = rand(StableRNG(21), Normal(y / 2, sqrt(0.5)), 1_000, 2)
+        exact = lnormal(y, 0.0, sqrt(2.0))
+        for (model, target) in ((m, exact), (mu, exact + log(2π) / 2))
+            e = bridgesampling(StableRNG(22), model, knownchain(model, map(μ -> (; μ), μ)))
+            test_accuracy(e, target; cap=0.02)
+            @test isempty(e.flags)
+        end
+    end
+
+    @testset "Sizes of chain values" begin
+        # A chain key that holds more values than the model reads: x has two elements,
+        # the model uses x[1]. The chain has no stored logjoint, which would catch it.
+        xs = [[0.5 + 0.1i, 1.0 + 0.2i] for i in 1:40]
+        bare = AbstractMCMC.from_samples(
+            VNChain, [VarNamedTuple((; x)) for x in xs, _ in 1:1]
+        )
+        @test FlexiChains.parameters(bare) == [@varname(x)]
+        @test throws_argerror(
+            () -> bridgesampling(StableRNG(1), firstonly(0.5), bare; warn=false),
+            "2 values for `x` at draw 1 of chain 1",
+            "reads 1",
+        )
+        # Quiet: a model that reads both.
+        ex = quietly(() -> extract(elementwise(0.5), bare))
+        @test ex.θ[:, 1, :] ≈ log.(stack(xs; dims=1)) rtol = 1e-12
+        @test thrown(() -> extract(vectorvalued(0.5), bare)) === nothing
+        # A chain from a model with three elements, for a model with two.
+        three = AbstractMCMC.from_samples(
+            VNChain, [VarNamedTuple((; x=[x; 2.0])) for x in xs, _ in 1:1]
+        )
+        @test throws_argerror(() -> extract(elementwise(0.5), three), "3 values for `x`")
+        # With x as one variable, the model reads all three, and its distribution has
+        # two.
+        @test throws_argerror(
+            () -> extract(vectorvalued(0.5), three), "draw 1 of chain 1", "does not have"
+        )
+
+        # The size of b changes between posterior draws.
+        vals = [(; a=0.5 + 0.3 * abs(sin(i)), b=[sin(i), cos(i)]) for i in 1:40]
+        m = varsize()
+        @test thrown(() -> extract(m, knownchain(m, vals))) === nothing
+        vals[7] = (; a=-0.5, b=[0.1, 0.2, 0.3])
+        @test throws_argerror(
+            () -> extract(m, knownchain(m, vals)),
+            "3 values for `b` at draw 7 of chain 1",
+            "reads 2",
+        )
+        # The same size at every posterior draw, another size at some proposal draws.
+        vals = [(; a=0.01 + 0.05 * abs(sin(i)), b=[sin(i), cos(i)]) for i in 1:40]
+        @test throws_argerror(
+            () -> bridgesampling(
+                StableRNG(1), m, knownchain(m, vals); nproposal=2_000, warn=false
+            ),
+            "another size at a proposal draw",
+        )
+        # A multivariate variable whose size in the chain is not the model's.
+        for (k, l) in ((2, 3), (3, 2))
+            c = knownchain(mvnormal(l), [(; x=fill(0.1i, l)) for i in 1:5])
+            @test throws_argerror(
+                () -> extract(mvnormal(k), c), "draw 1 of chain 1", "does not have the size"
+            )
+        end
+    end
+
     @testset "Discrete latent variable (rejected)" begin
         m = discrete(1.0)
         c = knownchain(m, [(; k=2, j=[true, false])])
@@ -369,6 +515,68 @@ end
         @test throws_argerror(() -> extract(m, c1), "at 1 of 80 draws", "draw 3 of chain 2")
         d[Extra(:logjoint)][3, 2] = lj[3, 2] * (1 + 1e-10)
         @test thrown(() -> extract(m, VNChain(40, 2, d))) === nothing
+        # A non-finite stored value: `Inf <= Inf` held, and +Inf passed the comparison.
+        for bad in (Inf, -Inf, NaN)
+            d[Extra(:logjoint)] = copy(lj)
+            d[Extra(:logjoint)][3, 2] = bad
+            @test throws_argerror(
+                () -> extract(m, VNChain(40, 2, d)), "`logjoint` $bad at draw 3 of chain 2"
+            )
+        end
+        # Draws whose stored value is `missing` are not checked; the others are.
+        mlj = Matrix{Union{Missing,Float64}}(missing, 40, 2)
+        dm = Dict{Any,AbstractMatrix}(d)
+        dm[Extra(:logjoint)] = mlj
+        other = meanscale() | (; y=1.5)
+        @test extract(other, VNChain(40, 2, dm)).θ == extract(m, c).θ
+        mlj[5, 1] = lj[5, 1]
+        @test throws_argerror(
+            () -> extract(other, VNChain(40, 2, dm)),
+            "at 1 of 80 draws",
+            "draw 5 of chain 1",
+        )
+        @test thrown(() -> extract(m, VNChain(40, 2, dm))) === nothing
+    end
+
+    @testset "Stored logjoint of large magnitude" begin
+        # The tolerance is relative, capped at 1e-4: a log joint near -1e9 admitted a
+        # difference of 10 before the cap.
+        mo = offset(1.0)
+        co = knownchain(mo, [(; μ=sin(i + 3j)) for i in 1:40, j in 1:2])
+        lj = parent(co[Extra(:logjoint)])
+        @test all(<(-1e9 + 10), lj)
+        @test thrown(() -> extract(mo, co)) === nothing
+        d = Dict(k => copy(parent(co[k])) for k in keys(co))
+        d[Extra(:logjoint)][4, 1] += 1e-3
+        @test throws_argerror(
+            () -> extract(mo, VNChain(40, 2, d)), "at 1 of 80 draws", "draw 4 of chain 1"
+        )
+    end
+
+    @testset "Empty chain" begin
+        @test throws_argerror(() -> bridgesampling(m, c[iter = 1:0]), "no draws")
+        @test throws_argerror(() -> bridgesampling(m, c[chain = Int[]]), "no draws")
+    end
+
+    @testset "`logdensities` (rejected)" begin
+        # x ~ Exponential() has log evidence 0. The stored logjoint lacks the
+        # log-Jacobian log(x) of the unconstrained scale; passed as `logdensities`, it
+        # replaced the recomputed values and moved the estimate by about 0.2.
+        mx = positive()
+        cx = knownchain(mx, map(x -> (; x), rand(StableRNG(31), Exponential(), 1_000, 2)))
+        lj = parent(cx[Extra(:logjoint)])
+        calls = (
+            () -> bridgesampling(mx, cx; logdensities=lj),
+            () -> bridgesampling(StableRNG(1), mx, cx; logdensities=lj),
+            () -> bridgesampling(StableRNG(1), mx, cx; logdensities=nothing, warn=false),
+            () -> bridgesampling(StableRNG(1), mx, nothing; logdensities=lj),
+        )
+        for f in calls
+            @test throws_argerror(f, "`logdensities`", "log-Jacobian")
+        end
+        e = bridgesampling(StableRNG(32), mx, cx)
+        test_accuracy(e, 0.0; cap=0.02)
+        @test isempty(e.flags)
     end
 
     @testset "Log density spot check" begin
