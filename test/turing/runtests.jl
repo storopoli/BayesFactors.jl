@@ -10,7 +10,7 @@ using DynamicPPL: DynamicPPL, InitFromParams, ParamsWithStats, VarNamedTuple
 using FlexiChains: FlexiChains, FlexiChain, Parameter, Extra, VNChain
 using LinearAlgebra: Symmetric, logdet, I
 using LogDensityProblems: LogDensityProblems
-using LogExpFunctions: logit
+using LogExpFunctions: logit, logsumexp
 using Logging: Logging
 using MCMCChains: MCMCChains
 using SpecialFunctions: loggamma, logbeta
@@ -31,8 +31,17 @@ end
 
 @testset "BayesFactors Turing extension" begin
     @testset "Loading" begin
-        # `using Turing, BayesFactors` is enough: Turing depends on both triggers.
         @test EXT isa Module
+        # `using Turing, BayesFactors` is enough: Turing depends on both triggers. Checked
+        # in a fresh process that names neither DynamicPPL nor FlexiChains; this file
+        # imports both above, so the extension's presence here shows nothing.
+        code = """
+            using Turing, BayesFactors
+            print(Base.get_extension(BayesFactors, :BayesFactorsFlexiChainsExt) isa Module)
+            """
+        project = dirname(Base.active_project())
+        cmd = `$(Base.julia_cmd()) --startup-file=no --project=$project -e $code`
+        @test read(cmd, String) == "true"
     end
     include("extraction.jl")
     include("evidence.jl")
