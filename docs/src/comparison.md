@@ -42,7 +42,8 @@ the error of the quadrature on the log scale (see [Default tests](tests.md)). Th
 two kinds of error are never added together.
 
 A failed bridge sampling estimate, whose log evidence is `NaN`, is an `ArgumentError` that
-repeats the reason for the failure. A log evidence of `+Inf` is an error. A log evidence of
+repeats the reason for the failure. A log evidence of `+Inf` is an error, and so is an NSE
+that is `NaN` or infinite. A log evidence of
 `-Inf` (a model that gives the data probability zero) is allowed and gives a Bayes factor of
 0 or `Inf`; two of them are an error.
 
@@ -55,9 +56,10 @@ their posterior probabilities,
 p(M_k \mid y) = \frac{p(y \mid M_k)\, \pi_k}{\sum_j p(y \mid M_j)\, \pi_j},
 ```
 
-computed as a softmax of ``\hat\ell_k + \log \pi_k`` in log space, so that log evidences
-of any magnitude are handled without overflow. The prior probabilities ``\pi_k`` are equal
-by default.
+computed as a softmax of ``\hat\ell_k + \log \pi_k`` in log space, with the log evidences
+centred at their maximum before the log prior probabilities are added, so that log evidences
+of any magnitude are handled without overflow or loss of precision. The prior probabilities
+``\pi_k`` are equal by default.
 
 ```@example compare
 p = posterior_probabilities((; alt = e1, null = e0))

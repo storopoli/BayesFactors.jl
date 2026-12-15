@@ -82,7 +82,7 @@ Every estimate comes with diagnostics: the overlap between the proposal and the 
 
 ## Savage-Dickey density ratio
 
-When the null model is a larger model with one parameter fixed at a value, and the other parameters have the same prior in both, the Bayes factor for the larger model is the prior density of that parameter at the value divided by its posterior density there. `savagedickey` estimates it from the posterior draws of the larger model:
+When the null model is a larger model with one parameter fixed at a value, and the prior of the other parameters under the null model is their prior under the larger model conditional on that parameter being at the value, the Bayes factor for the larger model is the prior density of that parameter at the value divided by its posterior density there. `savagedickey` estimates it from the posterior draws of the larger model:
 
 ```
 julia> savagedickey(Array(chain1[@varname(μ)]), Normal(0, 1), 0.0)
@@ -92,7 +92,7 @@ SavageDickeyEstimate: alternative over null (θ₀ = 0.0)
   log prior density at θ₀:     -0.9189385332 (exact)
   log posterior density at θ₀: -0.382 ± 0.05 (NSE)
   posterior: 8000 draws in 4 chains, unbounded scale, bandwidth 0.0249
-    480 effective draws under the kernel, log density changes by -0.037 from h/2 to 2h
+    480 effective draws under the kernel, log density at h/2 minus at 2h: -0.037
 ```
 
 This agrees with the bridge sampling result above, with a larger numerical error.

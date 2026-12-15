@@ -14,12 +14,13 @@ under ``M_1``, and needs no draws from ``M_0`` and no log density.
 ## When the ratio is the Bayes factor
 
 Write ``\psi`` for the other parameters of ``M_1``. The ratio equals the Bayes factor when
-all three of these hold:
+all four of these hold:
 
 - ``M_0`` has the likelihood of ``M_1`` with ``\theta`` fixed at ``\theta_0``;
 - the prior of ``\psi`` under ``M_0`` is the prior of ``\psi`` under ``M_1`` conditional on
   ``\theta = \theta_0``;
-- the prior and posterior densities of ``\theta`` are finite and positive at ``\theta_0``.
+- the prior and posterior densities of ``\theta`` are finite and positive at ``\theta_0``;
+- both densities are continuous at ``\theta_0``.
 
 `savagedickey` checks the third condition for the prior and cannot check the first two,
 because it never sees ``M_0``. When the parameters are independent a priori under ``M_1``
@@ -29,6 +30,12 @@ not the Bayes factor. Verdinelli and Wasserman (1995) give the correction factor
 case, a posterior expectation of the ratio of the two priors of ``\psi``; this package
 does not compute it. Bridge sampling both models and calling [`bayesfactor`](@ref) works
 in every case.
+
+`savagedickey` does not check the fourth condition either. A density can be changed at a
+single point without changing the distribution, so the ratio at ``\theta_0`` is only
+meaningful for continuous densities. At a jump the kernel estimate tends to the mean of the
+two one-sided limits, while the prior's `logpdf` can give either side or neither, as for a
+mixture of `Uniform(0, 1)` and `Uniform(1, 2)` at 1.
 
 The null value must lie strictly inside the support of ``\theta``. A null on the boundary,
 such as a variance of 0, is an error that points to bridge sampling.
@@ -45,7 +52,8 @@ densities. `support = (lo, hi)` is then required. The two NSEs combine in quadra
 assumes that the prior draws are independent of the posterior draws.
 
 `draws` (and `prior_draws`) is a vector for one chain or a `(draws, chains)` matrix, on the
-original scale of ``\theta``. Each chain needs at least 10 draws.
+original scale of ``\theta``. Each chain needs at least 10 draws, and draws that are
+constant on the unconstrained scale are an error.
 
 ## The kernel estimate
 
@@ -61,8 +69,9 @@ does the same for prior draws.
 The estimate has two kinds of error, reported separately. The NSE is its Monte Carlo
 error, with the autocorrelation of the chains taken into account. The smoothing bias comes
 from the bandwidth: the expected kernel estimate is the density convolved with the kernel,
-which lowers peaks and raises troughs. The result reports `sensitivity`, the change in the
-log density estimate from bandwidth ``h/2`` to ``2h``. Since the bias grows as ``h^2``, the
+which lowers peaks and raises troughs. The result reports `sensitivity`, the log density
+estimate at bandwidth ``h/2`` minus the log density estimate at ``2h``. Since the bias
+grows as ``h^2``, the
 bias of the log density estimate at ``h`` is about ``-\mathrm{sensitivity}/3.75``. It also
 reports `kish`, the effective number of draws under the kernel; the NSE understates the
 error when it is small.
@@ -103,7 +112,7 @@ sd = savagedickey(draws, Normal(0, 1), 0.0)
 The printout gives the log Bayes factor with its NSE, then the two log densities at
 ``\theta_0``, the prior's exact value and the posterior's estimate. The last two lines
 describe the kernel estimate: the number of draws, the scale, the bandwidth, the effective
-number of draws under the kernel and the change in the log density between ``h/2`` and
+number of draws under the kernel, and the log density estimate at ``h/2`` minus that at
 ``2h``.
 
 With prior draws in place of the prior, both densities are estimated and the NSE grows:
@@ -117,7 +126,7 @@ For a heavy-tailed prior with a sharp peak at ``\theta_0``, such as a Cauchy pri
 on the null, the default bandwidth is too wide for the prior draws. With 20000 draws from a
 Cauchy prior the bias at the centre was about twice the NSE, and the `:prior_smoothing` flag
 does not always fire. Use the exact prior when there is one, or pass half the default
-bandwidth, `prior_bandwidth = sd.prior.bandwidth / 2` from a first run.
+bandwidth, `prior_bandwidth = sd2.prior.bandwidth / 2` from a first run.
 
 ## Null values in the tail of the posterior
 

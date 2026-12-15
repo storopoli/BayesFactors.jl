@@ -44,7 +44,8 @@ Estimators in this package build values with
     BayesFactor(logbf; nse = 0.0, abserr = 0.0, models = ("alternative", "null"), label = "")
 
 or the positional form `BayesFactor(logbf, nse, abserr, models, label)`. `logbf` may be
-infinite but not `NaN`; `nse` and `abserr` must be ≥ 0.
+infinite but not `NaN`, and a finite `logbf` outside the `Float64` range is an error. `nse`
+must be finite and ≥ 0; `abserr` must be ≥ 0.
 """
 struct BayesFactor <: AbstractBayesFactor
     logbf::Float64
@@ -59,18 +60,15 @@ struct BayesFactor <: AbstractBayesFactor
         models::Tuple{AbstractString,AbstractString},
         label::AbstractString,
     )
-        isnan(logbf) && throw(ArgumentError("the log Bayes factor is NaN"))
-        nse >= 0 ||
-            throw(ArgumentError("the numerical standard error must be ≥ 0, got $nse"))
-        abserr >= 0 ||
-            throw(ArgumentError("the deterministic error must be ≥ 0, got $abserr"))
-        return new(
-            Float64(logbf),
-            Float64(nse),
-            Float64(abserr),
-            (String(models[1]), String(models[2])),
-            String(label),
+        l = _float64(logbf, "the log Bayes factor")
+        se = Float64(nse)
+        err = Float64(abserr)
+        isnan(l) && throw(ArgumentError("the log Bayes factor is NaN"))
+        (isfinite(se) && se >= 0) || throw(
+            ArgumentError("the numerical standard error must be finite and ≥ 0, got $nse"),
         )
+        err >= 0 || throw(ArgumentError("the deterministic error must be ≥ 0, got $abserr"))
+        return new(l, se, err, (String(models[1]), String(models[2])), String(label))
     end
 end
 
@@ -173,8 +171,8 @@ The error formula assumes that the two estimates are independent, which holds wh
 comes from its own posterior draws and its own proposal draws. Estimates that share
 draws can be correlated, and then the NSE is wrong in either direction.
 
-A failed estimate (log evidence `NaN`) is an error that gives the reason. `models` names
-the two models for printing.
+A failed estimate (log evidence `NaN`) is an error that gives the reason, and so is an NSE
+that is `NaN` or infinite. `models` names the two models for printing.
 
 ```jldoctest
 julia> bf = bayesfactor(LogEvidence(-10.0, 0.03), LogEvidence(-12.5, 0.04));
@@ -215,8 +213,9 @@ function _check_evidence(e, what)
     logevidence(e) == Inf &&
         throw(ArgumentError("$what has log evidence +Inf, which is not a valid value"))
     se = nse(e)
-    (se >= 0 && !isnan(se)) ||
-        throw(ArgumentError("$what has numerical standard error $se"))
+    (isfinite(se) && se >= 0) || throw(
+        ArgumentError("$what has numerical standard error $se; it must be finite and ≥ 0"),
+    )
     return nothing
 end
 
@@ -289,8 +288,8 @@ which assumes independent evidence estimates (each from its own posterior and pr
 draws) and small NSEs. A warning is emitted when any NSE exceeds 0.5, where the linear
 approximation is poor.
 
-A failed estimate (log evidence `NaN`) is an error that gives the reason. See
-[`ModelProbabilities`](@ref) for access to the result.
+A failed estimate (log evidence `NaN`) is an error that gives the reason, and so is an NSE
+that is `NaN` or infinite. See [`ModelProbabilities`](@ref) for access to the result.
 
 ```jldoctest
 julia> p = posterior_probabilities((; a = LogEvidence(-1.0), b = LogEvidence(-1.0 - log(3))));
@@ -313,33 +312,54 @@ function posterior_probabilities(es::NamedTuple; prior=nothing)
     end
     ℓ = Float64[logevidence(e) for e in es]
     σ = Float64[nse(e) for e in es]
-    w = _prior_weights(prior, names)
-    x = ℓ .+ log.(w)
-    all(==(-Inf), x) && throw(
+    all(==(-Inf), ℓ) && throw(
         ArgumentError("every model has log evidence -Inf; the probabilities are undefined"),
     )
+    π, logπ = _prior_probabilities(_prior_weights(prior, names))
+    # Centred before the log prior weights are added, so that no precision is lost to
+    # log evidences of large magnitude.
+    x = (ℓ .- maximum(ℓ)) .+ logπ
     logp = x .- logsumexp(x)
     p = exp.(logp)
     se = map(eachindex(p)) do k
         rest = 0.0      # 1 − pₖ, summed from the others for accuracy when pₖ ≈ 1
-        others = 0.0
+        terms = zeros(length(p))
         for j in eachindex(p)
             j == k && continue
             rest += p[j]
-            others += (p[j] * σ[j])^2
+            terms[j] = p[j] * σ[j]
         end
-        return p[k] * sqrt((rest * σ[k])^2 + others)
+        terms[k] = rest * σ[k]
+        # The norm is computed with scaling, so the squares cannot underflow.
+        return p[k] * LinearAlgebra.norm(terms)
     end
     if any(>(0.5), σ)
         @warn "an NSE exceeds 0.5 (largest $(round(maximum(σ); sigdigits=2))): the " *
             "delta-method standard errors of the probabilities are unreliable"
     end
     nt(v) = NamedTuple{names}(Tuple(v))
-    return ModelProbabilities(nt(p), nt(se), nt(w), nt(ℓ), nt(σ))
+    return ModelProbabilities(nt(p), nt(se), nt(π), nt(ℓ), nt(σ))
+end
+
+# Prior probabilities and their logs from positive, finite weights. The weights are divided
+# by their largest value when their sum overflows. The logs come from the logs of the
+# weights when a probability is below the normal Float64 range, so that a tiny prior
+# probability is not lost to underflow.
+function _prior_probabilities(w)
+    s = sum(w)
+    π = if isfinite(s)
+        w ./ s
+    else
+        wn = w ./ maximum(w)
+        wn ./ sum(wn)
+    end
+    all(>=(floatmin(Float64)), π) && return π, log.(π)
+    logw = log.(w)
+    return π, logw .- logsumexp(logw)
 end
 
 function _prior_weights(::Nothing, names)
-    return fill(1 / length(names), length(names))
+    return ones(length(names))
 end
 
 function _prior_weights(prior::NamedTuple, names)
@@ -361,9 +381,10 @@ function _prior_weights(prior::Union{AbstractVector,Tuple}, names)
     all(x -> x isa Real, prior) ||
         throw(ArgumentError("the prior weights must be real numbers"))
     w = Float64[x for x in prior]
-    all(x -> isfinite(x) && x > 0, w) ||
-        throw(ArgumentError("the prior weights must be positive and finite, got $w"))
-    return w ./ sum(w)
+    all(x -> isfinite(x) && x > 0, w) || throw(
+        ArgumentError("the prior weights must be positive and finite as Float64, got $w"),
+    )
+    return w
 end
 
 function _prior_weights(prior, names)

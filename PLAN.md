@@ -21,7 +21,9 @@ One pull request each, in this order.
 - [x] 7. Docs and README usage
 - [x] 8. Textbook data sets in the R fixtures (section 7)
 - [x] 9. Cross-check of the evidence layer against R's bridgesampling (section 7)
+- [x] 10. Review fixes: evidence layer, comparison layer and Savage-Dickey
 - [x] 11. Review fixes: default tests
+- [x] 12. Review fixes: Turing extension
 - [ ] 13. Release: delete this file, check the registration list in section 8
 
 After the release, in other repositories: a companion script and a lecture section for
@@ -163,7 +165,8 @@ from its own chains and its own proposal draws. The docstrings say so.
   `AbstractEvidence`, `LogEvidence` and `BridgeEstimate`.
 - Bayes factor: `log BF₁₂ = ℓ̂₁ − ℓ̂₂` with `nse = √(nse₁² + nse₂²)`. A failed estimate
   (`NaN`) is an `ArgumentError` that carries the `failure` of a `BridgeEstimate`; so is an
-  NSE that is `NaN` and a log evidence of `+Inf`. `−Inf` is allowed (log BF `±Inf`), but
+  NSE that is `NaN` or infinite and a log evidence of `+Inf`. `LogEvidence` and
+  `BayesFactor` refuse an infinite NSE. `−Inf` is allowed (log BF `±Inf`), but
   both `−Inf` is an error.
 - `show` prints the log Bayes factor ± NSE (rounded as for the log evidence) and the Bayes
   factor with the interval `exp(log BF ± 1.96·nse)`, labelled `95% numerical error`, to
@@ -172,8 +175,12 @@ from its own chains and its own proposal draws. The docstrings say so.
   −1e5. With `nse = 0` there is no interval; `abserr > 0` adds a `deterministic error` line,
   and the log BF is printed to the digits that `abserr` resolves, at most 6 significant
   digits, or 2 decimals when the integer part has more than 4 digits (milestone 7).
-- Model probabilities: `pₖ = softmax(ℓ̂ₖ + log πₖ)` in log space, so shifts of ±1e5 change
-  nothing. First-order delta method, `Var(pₖ) = pₖ² [(1 − pₖ)² nseₖ² + Σ_{j≠k} pⱼ² nseⱼ²]`:
+- Model probabilities: `pₖ = softmax(ℓ̂ₖ + log πₖ)` in log space, with the `ℓ̂ₖ` centred at
+  their maximum before `log πₖ` is added, so shifts of ±1e5 change nothing and equal log
+  evidences of −1e20 keep the prior odds. The prior weights are normalised without
+  overflow, and `log πₖ` comes from the log weights when `πₖ` would underflow. The standard
+  errors use a scaled norm, so their squares cannot underflow.
+  First-order delta method, `Var(pₖ) = pₖ² [(1 − pₖ)² nseₖ² + Σ_{j≠k} pⱼ² nseⱼ²]`:
   checked by differentiating `softmax` (`∂pₖ/∂xⱼ = pₖ(δₖⱼ − pⱼ)`) and by simulation, where
   NSEs of 0.05 to 0.15 give the simulated standard deviations to 2%; with one NSE of 0.8 the
   formula overstates them by 13% **[O]**. `1 − pₖ` is summed from the other probabilities.
@@ -251,18 +258,22 @@ From Meng and Wong (1996), Gronau et al. (2017) and Frühwirth-Schnatter (2004).
 2. **Proposal.** Multivariate normal with the mean and covariance of the fitting draws, through
    a Cholesky factor; sampling and log density written by hand. Checks, and what each failure
    does:
-   - Fewer than 2 fitting draws, or a parameter with zero variance in them: error. A parameter
-     constant over all draws, or over the draws that go into the estimator, is an error before
-     that.
+   - Fewer than 2 fitting draws, a parameter that is constant in them (checked on the
+     values, since the computed variance of a constant column can be positive), or a mean or
+     variance that is not finite: error. A parameter constant over all draws, or over the
+     draws that go into the estimator, is an error before that.
    - No more fitting draws than parameters: the diagonal, directly. A ridge on a rank-deficient
      estimate leaves directions with almost no variance, which ruins the overlap.
    - The condition number of the correlation matrix `R` of the fitting draws above `condlimit`
      (default `1e12`), or no Cholesky factor: a ridge `R + λI`, which is `Σ + λ diag(Σ)`, with
-     `λ` the smallest value that gives condition number `condlimit/10`. The ridge is scaled by
+     `λ` the smallest value that gives condition number `max(condlimit/10, √condlimit)`
+     (`condlimit/10` alone gave no ridge for `condlimit ≤ 10`). The ridge is scaled by
      each parameter's own variance rather than the mean variance, which would swamp parameters
      on small scales. If the ridged matrix still fails, the diagonal.
    - The result records `covariance` (`:full`, `:ridge`, `:diagonal`, `:fixed`), `ridge` and
      `cond`, and a fallback fires the `:proposal` flag.
+   - A fixed covariance is converted to `Float64`, then checked finite, symmetric entry by
+     entry on the correlation scale (`|Σᵢⱼ − Σⱼᵢ| ≤ 1e-10 √(ΣᵢᵢΣⱼⱼ)`) and positive definite.
 
    The limit is a numerical safeguard: the proposal is the normal defined by its own factor,
    so an inaccurate factor costs nothing, while the ridge widens the posterior's thinnest
@@ -301,11 +312,16 @@ From Meng and Wong (1996), Gronau et al. (2017) and Frühwirth-Schnatter (2004).
    - `NaN` or `+Inf` anywhere, or `-Inf` at a posterior draw, is an error with the count.
    - All proposal draws at `-Inf` is a failed estimate.
    - Constant bridge terms give a variance term of exactly 0, decided before any ESS call.
+   - An NSE that is not finite, from an MCSE of `NaN`, is a failed estimate.
+   - `tol` and the threshold keywords are converted to `Float64` and must be finite and ≥ 0.
 7. **NSE.** With `p̂ = q/p̂(y)`, `f₁ = p̂/(s₁p̂ + s₂g)` at proposal draws and
    `f₂ = g/(s₁p̂ + s₂g)` at posterior draws,
    `RE² = Var(f₁)/(N₂ mean(f₁)²) + (mcse(f₂; kind = mean)/mean(f₂))²` and `nse = √RE²`.
    `mcse` runs on the `(draws, chains)` matrix of the `f₂` values, with the same `s₁` as the
-   iteration. The NSE is validated against the spread over replications (section 7), not
+   iteration. Both terms are invariant to scaling all `f₁`, or all `f₂`, so each set is
+   computed in log space and divided by its largest value before exponentiating; otherwise
+   they underflow for a proposal far from the posterior (to `NaN` or a spurious 0 **[O]**).
+   The NSE is validated against the spread over replications (section 7), not
    against another package's error estimate. Checked: this is the first-order relative error of
    the bridge estimator with bridge function `1/(s₁q + s₂rg)`, the two terms independent
    because the proposal draws are independent of the posterior draws. For the iterated
@@ -321,8 +337,8 @@ Detected, with a field in the result, a flag in `flags`, and a warning when `war
 | Proposal fallback | `proposal.covariance` is `:ridge` or `:diagonal` | `condlimit` of `NormalProposal`, `1e12` |
 | Poor overlap | `overlap`, the mean over proposal draws of `2p̂/(p̂ + g)`, an estimate of `∫ 2pg/(p + g) ≤ 1`. It can exceed 1 and is not clamped | `overlap_limit`, 0.01 |
 | A few draws dominating | `max_weight_share`: the largest term's share of the numerator or the denominator sum | `weight_share_limit`, 0.2 |
-| Sensitivity to the evaluation subset | Rerun the iteration per chain with the shared proposal draws (`chain_logevidence`, `chain_nse`); `chain_discrepancy = max_j \|ℓ̂ⱼ − ℓ̂\| / nseⱼ`. Needs two chains. It cannot see symmetric separated modes; a regression test documents that | `chain_discrepancy_limit`, 4 |
-| Chains that disagree | `rhat_max`, the largest rank-normalised split R-hat over parameters, from all draws | `rhat_limit`, 1.05 |
+| Sensitivity to the evaluation subset | Rerun the iteration per chain with the shared proposal draws (`chain_logevidence`, `chain_nse`); `chain_discrepancy = max_j \|ℓ̂ⱼ − ℓ̂\| / nseⱼ`. Needs two chains. It cannot see symmetric separated modes; a regression test documents that. A per-chain estimate or NSE that is not finite makes it `NaN`, which fires with two or more chains | `chain_discrepancy_limit`, 4 |
+| Chains that disagree | `rhat_max`, the largest rank-normalised split R-hat over parameters, from all draws, over those where it is not `NaN`; a `NaN` R-hat fires as well | `rhat_limit`, 1.05 |
 | Integer-valued column | `integer_params`; the extension rejects discrete latent variables | none |
 | Large error | `nse` | `nse_limit`, 0.1 |
 
@@ -375,7 +391,8 @@ v0 = OnlyAccsVarInfo(VectorValueAccumulator(), PriorDistributionAccumulator(),
                      RawValueAccumulator(true))
 _, v0 = init!!(model, v0, FromChain(chain, 1, 1), LinkAll())
 # error if a prior in get_priors(v0) is discrete, or if the chain has a parameter that no
-# name in get_raw_values(v0) subsumes or is subsumed by (`:=` names are included)
+# name in get_raw_values(v0) subsumes or is subsumed by (`:=` names are included), or if a
+# chain key holds another number of values than the tilde variables it subsumes, at any draw
 ldf = LogDensityFunction(model, getlogjoint_internal, v0)
 
 vi0 = OnlyAccsVarInfo(LogPriorAccumulator(), LogJacobianAccumulator(),
@@ -388,11 +405,13 @@ for j in 1:nchains, i in 1:niters              # positional, whatever the chain'
 end
 # logdensity(ldf, θ[i, j, :]) against lp[i, j] at 10 draws spread over the chains
 bridgesampling(rng, CheckedLogDensity(ldf, model, vi0), θ; logdensities = lp, kwargs...)
+# a caller's `logdensities` would override lp: every model-and-chain method rejects it first
 ```
 
 `FromChain(chain, i, j)` wraps `InitFromParams(chain, i, j, nothing)`: it names the variable
 when the chain has no value for it or stores `missing`, and converts continuous scalars and
-vectors to the distribution's float type (cost, below). `CheckedLogDensity` evaluates a
+vectors to the distribution's float type, at least `Float64` (cost, below; a `Float32`
+prior rounded `Float64` draws before milestone 12). `CheckedLogDensity` evaluates a
 proposal draw through `InitFromVector(x, ldf)` with the same accumulators, so that a draw at
 which the model has other variables is an error.
 
@@ -425,17 +444,29 @@ What the design depends on, each **[O]** unless marked:
   ignored. A chain sampled with σ, used with `fix(model, (; σ = 1.0))`, gave numbers; only
   the stored `logjoint` differed. The extension compares `FlexiChains.parameters(chain)` with
   the names in `get_raw_values(v0)` using `subsumes` in both directions, so a chain key `x`
-  matches model variables `x[1]` and `x[2]`.
+  matches model variables `x[1]` and `x[2]`. That alone let a chain key `x` with two values
+  pass for a model that uses only `x[1]`. Since milestone 12 the number of values under each
+  chain key is compared, at every draw, with the values of the tilde variables
+  (`keys(get_priors(v0))`, which leaves out `:=` names) that it subsumes, read from
+  `get_raw_values(v0)`; only real numbers and real arrays are counted (an `LKJCholesky`
+  draw, a `Cholesky`, is not). Turing stores contiguous elements under one key (`x` for
+  `x[1:2]`, `A` for `A[i, j]`) and a vector with gaps under one key per element (`x[1]`,
+  `x[3]`), so the counts match for chains that Turing produced **[O]**.
 - FlexiChains' own `reevaluate` cannot be used. It hard-codes `UnlinkAll()` (L424), so
   `logjoint(model, chain)` gives constrained-space densities without the Jacobian **[R]**.
 - `get_vector_params` returns the accumulator's own buffer and `reset` keeps it
   (`vector_params.jl` L89-92, L140), so each row is copied.
 - Stored `logjoint`: Turing stores it under `FlexiChains.Extra(:logjoint)`. The recomputed
   `getlogjoint(vi)` is compared at every draw, since it costs nothing extra, with
-  `|r − s| ≤ 1e-8 max(1, |s|)`; draws whose stored value is `missing` are skipped, and a
-  chain without the key is not checked. Within the tolerance in every case tried (0 in the
-  spike); a change of `1e-6` at one draw fires, a relative change of `1e-10` does not. With
-  one data point changed, every draw differs.
+  `|r − s| ≤ min(1e-8 max(1, |s|), 1e-4)`; draws whose stored value is `missing` are
+  skipped, and a chain without the key is not checked. A stored value that is not finite is
+  an error before any comparison (`Inf ≤ Inf` let `+Inf` pass). The cap is from milestone 12:
+  without it a log joint near 1e9 admitted a difference of 10. The difference was exactly 0
+  in the spike and on NUTS chains of 500 draws with log joints from −40 to −28,000 **[O]**,
+  so the cap rejects no honest chain unless one rounding unit of `s` exceeds `1e-4`
+  (`|s|` above about 1e12) and Turing's computation of `s` differs from the extension's. A
+  change of `1e-6` at one draw fires, a relative change of `1e-10` does not, and at a log
+  joint near −1e9 a change of `1e-3` fires. With one data point changed, every draw differs.
 - Spot check: `logdensity(ldf, θ[i, j, :])` against `lp[i, j]` at 10 draws spread over all
   chains, same tolerance. It fires for a model that calls `rand` outside a tilde statement
   when the chain has no stored `logjoint`; with one, the `logjoint` check fires first.
@@ -453,8 +484,13 @@ What the design depends on, each **[O]** unless marked:
   at the first draw fails the variable check. At a proposal draw, `logdensity(ldf, x)`
   silently drops the variable's prior term. `CheckedLogDensity` makes each of these an
   `ArgumentError`, tested with posterior draws on one side of `c` and proposal draws on the
-  other. Not detected: a model whose variables stay the same but whose supports change with
-  a parameter.
+  other. Sizes (milestone 12): a vector whose length changes between posterior draws fails
+  the count check above; a `DimensionMismatch` from a distribution, at a posterior draw (a
+  chain value of another size than the model's distribution) or at a proposal draw (a size
+  that depends on a parameter), becomes an `ArgumentError` too. Not detected: a model whose
+  variables stay the same but whose supports change with a parameter.
+- Empty chains (no iterations or no chains) are an `ArgumentError`; they were a
+  `BoundsError` before milestone 12.
 - Every DynamicPPL name used is exported by DynamicPPL 0.42.14. `using DynamicPPL` clashes
   with `Base.split` (`src/DynamicPPL.jl` L81), so the extension imports names explicitly.
   Distributions, a dependency of the package since milestone 5, is loaded with
@@ -463,7 +499,8 @@ What the design depends on, each **[O]** unless marked:
   rest of the model runs with dynamic dispatch. A model with 300 observations in a loop,
   4 × 2000 NUTS draws: the extraction loop took 1.2 s warm (NUTS itself 0.5 s); with a
   `NamedTuple` of the same values, 0.03 s. Converting each value to a type inferred from its
-  distribution (`float(eltype(d))`, or a `Vector` of it) brings the whole extraction to 0.11 s
+  distribution (`float(eltype(d))` promoted to at least `Float64`, or a `Vector` of it)
+  brings the whole extraction to 0.11 s
   warm, 1.1 s on the first call. The same model with `y ~ MvNormal(...)` takes 0.12 s.
   Proposal draws through `CheckedLogDensity` cost about 1.2 times `logdensity(ldf, x)`.
 - Ambiguities: methods for `(model, ::AbstractArray{<:Real})` exist only to resolve
@@ -475,7 +512,14 @@ What the design depends on, each **[O]** unless marked:
 `using Turing, BayesFactors` loads the extension: in an environment whose only dependencies
 are Turing and BayesFactors it loads, and `using DynamicPPL` fails ("Package DynamicPPL not
 found in current path") **[O]**. `test/turing/Project.toml` lists DynamicPPL and
-FlexiChains because the tests name them.
+FlexiChains because the tests name them; the loading test runs `using Turing, BayesFactors`
+in a fresh process, so the test file's own imports do not load the extension for it.
+
+The keyword `logdensities` is an `ArgumentError` on every model-and-chain method (milestone
+12), the FlexiChains 0.7 one included: the core method's keywords come after
+`logdensities = lp`, so a caller's value replaced the recomputed log densities after every
+check. The chain's stored `logjoint` lacks the log-Jacobian; as `logdensities` it gave a
+log evidence of 0.23 for `x ~ Exponential()` (exact 0) **[O]**.
 
 Other chain types are an `ArgumentError` that names the type: an `MCMCChains.Chains`, which
 Turing 0.49.1 still returns with `chain_type = MCMCChains.Chains` once MCMCChains 7.8.1 is
@@ -507,7 +551,9 @@ For the Turing docs page (milestone 7):
 
 - The method is documented in a "Turing models" section of the `bridgesampling` docstring,
   so the docs build does not load Turing. A Turing page should use plain `julia` blocks, not
-  `@example`, unless Turing is added to `docs/Project.toml`.
+  `@example`, unless Turing is added to `docs/Project.toml`. Milestone 10 updated that
+  section for milestone 12: `logdensities` is an error there and the tolerance is capped
+  at `1e-4`.
 - The README example in section 2 runs as written; both evidences are finite with no flags
   and NSE below 0.02. With one thread `MCMCThreads()` warns that chains run serially. On
   Julia 1.10.14 it gives log evidences −41.785 ± 0.0015 (null) and −42.341 ± 0.0025 (alt),
@@ -515,13 +561,18 @@ For the Turing docs page (milestone 7):
   evidence for an effect needs a larger shift or more data **[O]**.
 - Points for users: pass the model object that was sampled, with the same data; a chain of
   another type, discrete latent variables and `setthreadsafe` are errors; fixed variables
-  have no prior term; `:=` quantities are ignored; thinning and relabelling do not matter;
+  have no prior term; `:=` quantities are ignored; relabelling does not matter, and a
+  thinned chain is accepted as another set of draws; `logdensities` is an error;
   `Binomial(n, p; check_args = false)` for a Beta-distributed `p` under NUTS.
 - Done in milestone 7: `docs/src/turing.md` shows the example with static output pasted
   from a run on Julia 1.10.14, and adds `savagedickey(Array(chain1[@varname(μ)]),
   Normal(0, 1), 0.0)`, log BF −0.537 ± 0.050 against −0.556 ± 0.003 from bridge sampling.
   The "README example" test in `test/turing/evidence.jl` runs the same code, Savage-Dickey
   included; the output is the same with 1 and 4 threads **[O]**.
+- Milestone 12: the test also checks both evidences against quadrature over `log σ`, with
+  `μ` integrated out analytically for the alternative: −41.785655 (null) and −42.344239
+  (alt), log BF −0.558584; a two-dimensional grid over `(μ, log σ)` agrees to 2e-12. The
+  estimates are within 0.5 and 1.4 NSE of these **[O]**.
 
 ### Spike (milestone 2)
 
@@ -569,9 +620,16 @@ and a hand-written unconstrained log density, through the extracted `lp`,
 | `k ~ Poisson`, `j ~ filldist(Bernoulli)` | `ArgumentError` naming k and j |
 | `setthreadsafe(model, true)` | `ArgumentError`; `setthreadsafe(model, false)` works |
 | variables that depend on a parameter, at posterior or proposal draws | `ArgumentError` |
+| milestone 12: `Normal(0f0, 1f0)` and `filldist` of it, `Float64` draws | correct; draws not rounded |
+| milestone 12: `@addlogprob!` with and without its normalising constant | correct; without it, `lp` and the log evidence are higher by `log(2π)/2`, no error |
+| milestone 12: chain `x` with two values, model uses `x[1]`; three values for two | `ArgumentError` |
+| milestone 12: vector length changes between posterior draws, or at proposal draws | `ArgumentError` |
+| milestone 12: `MvNormal` of size 2 against a chain value of size 3, and the reverse | `ArgumentError` |
 
 Each guard has a firing and a quiet test in the same file: missing variable, extra chain
-variable, stored `logjoint`, spot check, unsupported chain types. End to end
+variable, value counts, stored `logjoint` (including non-finite and `missing` entries and
+the cap at a log joint near −1e9), spot check, empty chain, `logdensities`, unsupported
+chain types. End to end
 (`test/turing/evidence.jl`): NUTS, 4 × 2000 draws, on the three spike models and a
 normal-inverse-gamma regression with three coefficients and 30 observations, each within
 `5·nse + 0.01` of the exact value with `nse ≤ 0.02` and no flags; and the README example
@@ -596,6 +654,7 @@ prior) and `flags`.
   `lo < θ₀ < hi`, not `insupport`. Interior zero density (a mixture of `Uniform(0, 1)` and
   `Uniform(2, 3)` at 1.5) and infinite density (a mixture with `Beta(0.5, 0.5)` at 0) occur
   and are caught by `logpdf`. Draws on the boundary, as from a censored prior, are an error.
+  The bounds are converted to `Float64` first; a finite bound outside its range is an error.
 - Prior: a `UnivariateDistribution`, so the prior density is exact. Draws are accepted for
   derived quantities, as a vector or a `(draws, chains)` matrix, and then `support` is
   required. Both log densities are estimated, each with its own bandwidth, and their NSEs
@@ -603,8 +662,9 @@ prior) and `flags`.
 - Posterior density at one point: Gaussian kernel on the unconstrained scale (`log(θ − lo)`,
   `log(hi − θ)` or logit for bounded support), times the Jacobian at `θ₀`. Bandwidth
   `h = 0.9·min(sd, IQR/1.34)·n^(−1/5)`, `n` the number of draws; zero (constant draws, or
-  more than half equal) is an error. A positive number overrides it. The kernel sum uses
-  `logsumexp`. `draws` may be a `(draws, chains)` matrix, and each chain needs 10 draws.
+  more than half equal) is an error. A positive number overrides it, converted to `Float64`
+  before it is checked; constant draws are an error whatever the bandwidth. The kernel sum
+  uses `logsumexp`. `draws` may be a `(draws, chains)` matrix, and each chain needs 10 draws.
 - NSE: `mcse(k)/mean(k)` with `kᵢ` the kernel values, on the `(draws, chains)` layout. The
   constants cancel because `mcse` is scale-equivariant: `1/h`, `1/√(2π)`, the factor
   `exp(−max)` applied to avoid underflow, and the Jacobian, which is evaluated at `θ₀` only.
@@ -622,8 +682,13 @@ prior) and `flags`.
   realisation of `sensitivity` is noisy, with standard deviation about 1.3 to 1.6 NSE.
 - Failure: no draw within 4 bandwidths of `θ₀` on the unconstrained scale. The kernel sum is
   then the kernel's own tail, so `logbf` and `nse` are `NaN` with the distance in `failure`.
+  Also a failure: an NSE that is not finite, as when all draws but the middle one of an
+  odd-length chain are equal (MCMCDiagnosticTools drops that draw) **[O]**.
+- The estimates at `h/2` and `2h` compute the log kernel sum only, without the MCSE.
 - Validity, in the docstring: the same likelihood under the restriction; the nuisance prior
-  under M₁ given `θ₀` equal to the prior under M₀; densities finite and positive at `θ₀`.
+  under M₁ given `θ₀` equal to the prior under M₀; densities finite and positive at `θ₀`,
+  and continuous there, since the kernel estimate tends to the mean of the one-sided limits.
+  Continuity is not checked.
 
 Flags, each with a warning when `warn = true` **[O]**, from 200 replications per case:
 
@@ -1025,7 +1090,7 @@ BayesFactors.jl/
   into the environment's `Project.toml`, which must not be committed. The core
   `test/Project.toml` does not need this: `Pkg.test()` adds the package itself.
 
-Registration list for milestone 10:
+Registration list for milestone 13:
 
 1. Upper-bounded compat for every dependency, weak dependency and extra.
 2. The registry's licence check finds an OSI licence in `LICENSE-MIT` or `LICENSE-APACHE`.

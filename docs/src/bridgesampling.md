@@ -57,8 +57,8 @@ converged give a wrong estimate whose NSE does not show it.
 With a fitted proposal, the default, the first half of every chain fits the proposal and
 the second half goes into the estimator (`split = true`). Each chain needs at least 10
 draws in the estimator, so at least 19 draws per chain with `split = true`. A parameter
-that is constant over the draws (or over the draws in the estimator) is an error, and so
-is a draw that is not finite.
+that is constant over the draws (or over the draws in the estimator, or over the fitting
+draws) is an error, and so is a draw that is not finite.
 
 ## A worked example
 
@@ -171,7 +171,7 @@ the same NSE and no flag; nothing in the result shows that its log evidence is w
 | `split` | `true` | with a fitted proposal, fit it to the first half of each chain and use the second half in the estimator; `false` uses every draw for both |
 | `nproposal` | `nothing` | the number of proposal draws ``N_2``; `nothing` means as many as there are posterior draws in the estimator |
 | `ess` | `true` | weight the posterior draws by their effective number in ``s_1``; `false` uses their number |
-| `tol` | `1e-10` | stop the iteration when the log of the estimate changes by less than this |
+| `tol` | `1e-10` | stop the iteration when the log of the estimate changes by less than this; finite and ≥ 0 |
 | `maxiter` | `1000` | iterations before the switch to bisection |
 | `logdensities` | `nothing` | precomputed `logdensity(ℓ, θ)` at every posterior draw |
 | `warn` | `true` | print a warning for each diagnostic that fires |
@@ -181,6 +181,8 @@ the same NSE and no flag; nothing in the result shows that its log evidence is w
 | `rhat_limit` | `1.05` | threshold of the `:rhat` flag |
 | `nse_limit` | `0.1` | threshold of the `:nse` flag |
 
+The thresholds must be finite and ≥ 0.
+
 An optional random number generator comes first, `bridgesampling(rng, ℓ, draws)`; it draws
 the proposal draws. With a `StableRNG` the result is reproducible.
 
@@ -188,8 +190,8 @@ the proposal draws. With a `StableRNG` the result is reproducible.
 is still consistent, but the NSE does not account for that reuse.
 
 A larger `nproposal` lowers the part of the NSE that comes from the proposal draws, at the
-cost of one log density evaluation per draw. It does nothing for the part that comes from
-the posterior draws.
+cost of one log density evaluation per draw. It also lowers the weight ``s_1``, which
+changes the bridge terms at the posterior draws and so their part of the NSE.
 
 `logdensities` saves the evaluation of `ℓ` at the posterior draws when the values are
 already known. It has size `(draws, chains)`, or is a vector for a matrix of draws, and

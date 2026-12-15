@@ -102,8 +102,8 @@ end
     end
 
     @testset "Draws match the chain through the inverse link" begin
-        # Criterion 3 of the spike, on a model with a constrained vector: each row of
-        # θ maps back to the stored draw.
+        # Criterion 3 of the spike, on a model with a constrained scalar (σ²) and an
+        # unconstrained vector (β): each row of θ maps back to the stored draw.
         model = regression(REG...)
         chain = sample(StableRNG(7), model, NUTS(), 200)
         ex = extract(model, chain)
@@ -132,6 +132,29 @@ end
     end
 end
 
+# The log evidence of each README model by quadrature over u = log σ, written without the
+# package. Null: y_i ~ Normal(0, σ). Alternative: with μ ~ Normal(0, 1) integrated out,
+# y ~ MvNormal(0, σ²I + 11ᵀ), whose determinant is σ^(2(n−1)) (σ² + n) and whose quadratic
+# form is Σ(y_i − ȳ)²/σ² + nȳ²/(σ² + n). The prior density e^(−σ) and the Jacobian σ
+# complete the integrand, which is smooth and decays fast at both ends, so the trapezoidal
+# rule with step h is accurate far below the Monte Carlo error.
+function readme_logevidence(y, alternative; h=1e-3)
+    n = length(y)
+    ȳ = mean(y)
+    ss = sum(abs2, y .- ȳ)
+    function logf(u)
+        σ² = exp(2u)
+        ll = if alternative
+            -n / 2 * log(2π) - (n - 1) * u - log(σ² + n) / 2 -
+            (ss / σ² + n * ȳ^2 / (σ² + n)) / 2
+        else
+            -n / 2 * log(2π) - n * u - sum(abs2, y) / (2σ²)
+        end
+        return ll - exp(u) + u
+    end
+    return logsumexp(logf.(-10:h:5)) + log(h)
+end
+
 @testset "README example" begin
     rng = StableRNG(1)
     y = 0.4 .+ randn(rng, 30)
@@ -146,10 +169,23 @@ end
         @test nse(e) < 0.02
     end
 
+    # Each evidence against quadrature, and the direction of the Bayes factor: these
+    # data favour the null, as the manual says.
+    ref0 = readme_logevidence(y, false)
+    ref1 = readme_logevidence(y, true)
+    for (r, alternative) in ((ref0, false), (ref1, true))
+        @test abs(r - readme_logevidence(y, alternative; h=2e-3)) < 1e-10
+    end
+    test_accuracy(e0, ref0; cap=0.02)
+    test_accuracy(e1, ref1; cap=0.02)
+    @test ref1 < ref0
+
     bf = bayesfactor(e1, e0)
     @test logbf(bf) == logevidence(e1) - logevidence(e0)
     @test nse(bf) ≈ hypot(nse(e1), nse(e0))
     @test nse(bf) < 0.03
+    @test logbf(bf) < 0
+    @test abs(logbf(bf) - (ref1 - ref0)) <= 5 * nse(bf) + 0.01
     p = posterior_probabilities((; alt=e1, null=e0))
     @test p[:alt] + p[:null] ≈ 1
     @test p[:alt] ≈ 1 / (1 + exp(-logbf(bf)))

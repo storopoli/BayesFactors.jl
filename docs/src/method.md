@@ -111,6 +111,10 @@ where the first term is for the independent proposal draws, and the second for t
 posterior draws, whose Monte Carlo standard error ``\mathrm{MCSE}`` comes from
 MCMCDiagnosticTools on the `(draws, chains)` layout, so that autocorrelation is taken into
 account. The NSE of ``\log \hat p(y)`` is ``\sqrt{\mathrm{RE}^2}``, by the delta method.
+Both terms are unchanged when every ``f_1``, or every ``f_2``, is multiplied by the same
+constant, so the package computes ``\log f_1`` and ``\log f_2`` and subtracts the largest
+value of each before exponentiating. Far from the posterior the terms would otherwise
+underflow. An NSE that is still not finite fails the estimate.
 The two terms are added because the proposal draws are independent of the posterior draws.
 The formula treats the fitted proposal as fixed. In the package's tests, the NSE is
 checked against the spread of the estimate over replications with new draws.
@@ -123,7 +127,11 @@ would tend to 1 as ``s_1 \to 0``, whatever the overlap. The weight share is the 
 term's share of the numerator or the denominator sum at the fixed point. The per-chain
 estimates run the iteration on one chain's posterior draws with all the proposal draws, and
 ``\mathrm{chain\_discrepancy} = \max_j \lvert \hat\ell_j - \hat\ell \rvert /
-\mathrm{nse}_j``. R-hat is the rank-normalised split R-hat of MCMCDiagnosticTools.
+\mathrm{nse}_j``, `NaN` when some ``\hat\ell_j`` or ``\mathrm{nse}_j`` is not finite.
+R-hat is the rank-normalised split R-hat of MCMCDiagnosticTools; `rhat_max` is its largest
+value over the parameters where it is not `NaN`. Each comparison with a threshold is written
+so that `NaN` fires the flag, except for `chain_discrepancy` with one chain, where it is not
+defined.
 
 ### Comparison with R
 
@@ -177,6 +185,10 @@ approximately proportional to ``h^2``. The reported sensitivity is ``\Delta =
 ``\Delta \approx c h^2 (1/4 - 4) = -3.75\, c h^2``, so the bias at ``h`` is about
 ``-\Delta / 3.75``. The Kish number ``(\sum k_i)^2 / \sum k_i^2`` is the effective number
 of draws under the kernel.
+
+The expected kernel estimate at ``\theta_0`` tends, as ``h \to 0``, to the mean of the
+density's left and right limits there. That equals the density only where the density is
+continuous, which is why both densities must be continuous at ``\theta_0``.
 
 ## Default tests
 

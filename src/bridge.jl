@@ -71,7 +71,7 @@ function Base.show(io::IO, ::MIME"text/plain", e::BridgeEstimate)
     print(io, e.nparams == 1 ? " parameter" : " parameters")
     if e.failure === nothing
         print(io, "\n  ", e.converged ? "converged" : "did not converge", " in ")
-        print(io, e.iterations, " iterations")
+        print(io, _plural(e.iterations, "iteration"))
         e.bisection && print(io, " (bisection)")
         print(io, ", estimated overlap ", round(e.overlap; sigdigits=2))
     end
@@ -120,7 +120,7 @@ estimator, so at least 19 draws with `split = true`.
   `MCMCDiagnosticTools.ess(...; kind = :basic)`, capped at their number. `false` uses their
   number. The estimator is consistent for any weight; this one suits correlated draws.
 - `tol`, `maxiter`: the fixed-point iteration stops when `|Δ log r| < tol`. After `maxiter`
-  steps it switches to bisection.
+  steps it switches to bisection. `tol` must be finite and ≥ 0.
 - `logdensities`: `logdensity(ℓ, θ)` at every posterior draw, precomputed, of size
   `(draws, chains)`, or a vector for a matrix of draws. It replaces the evaluation of `ℓ`
   at the posterior draws; `ℓ` is still evaluated at the proposal draws.
@@ -130,8 +130,8 @@ estimator, so at least 19 draws with `split = true`.
 # Diagnostics
 
 Each diagnostic has a field in the result, a flag in `flags` and, except the first two
-and `:integer`, a threshold keyword. The thresholds are heuristics, set against
-deliberately broken targets in the test suite.
+and `:integer`, a threshold keyword, which must be finite and ≥ 0. The thresholds are
+heuristics, set against deliberately broken targets in the test suite.
 
 | Flag | Field | Fires when |
 |:-----|:------|:-----------|
@@ -139,8 +139,8 @@ deliberately broken targets in the test suite.
 | `:proposal` | `proposal.covariance` | the proposal used the ridge or diagonal fallback |
 | `:overlap` | `overlap` | below `overlap_limit`; it estimates ∫ 2pg / (p + g), which is at most 1 |
 | `:weight_share` | `max_weight_share` | one term carries more than `weight_share_limit` of either sum |
-| `:chain_discrepancy` | `chain_discrepancy` | some chain's estimate differs from the pooled one by more than `chain_discrepancy_limit` of its own NSE |
-| `:rhat` | `rhat_max` | the largest rank-normalised split R-hat over parameters, from all draws, exceeds `rhat_limit` |
+| `:chain_discrepancy` | `chain_discrepancy` | some chain's estimate differs from the pooled one by more than `chain_discrepancy_limit` of its own NSE, or some chain's estimate or NSE is not finite (`chain_discrepancy` is then `NaN`) |
+| `:rhat` | `rhat_max` | the largest rank-normalised split R-hat over parameters, from all draws, exceeds `rhat_limit`, or R-hat is `NaN` for some parameter (`rhat_max` is then the largest over the others) |
 | `:integer` | `integer_params` | a parameter takes only integer values |
 | `:nse` | `nse` | above `nse_limit` |
 
@@ -158,15 +158,18 @@ changes between draws; improper priors; terms of the log density that are not no
 Non-finite draws, a constant parameter, `NaN` or `+Inf` from `ℓ` anywhere, and `-Inf` at a
 posterior draw are errors. `-Inf` at a proposal draw is valid and contributes nothing. If
 it occurs at every proposal draw, the estimate fails: `logevidence` and `nse` are `NaN` and
-`failure` says why.
+`failure` says why. The estimate also fails when the iteration or the NSE gives a value that
+is not finite.
 
 # Turing models
 
 With Turing loaded, `bridgesampling([rng,] model, chain; kwargs...)` takes a model and the
-chain that `sample` returned for it, and passes the keywords on. The chain must be of the
-type Turing returns by default, a FlexiChains `VNChain`. Each draw is moved to the
-unconstrained scale of DynamicPPL's `LogDensityFunction`, log-Jacobian included. Draws are
-read by position, so a thinned or relabelled chain works.
+chain that `sample` returned for it, and passes the keywords on, except `logdensities`,
+which is an `ArgumentError`: the chain's stored `logjoint` is on the constrained scale
+without the log-Jacobian. The chain must be of the type Turing returns by default, a
+FlexiChains `VNChain`. Each draw is moved to the unconstrained scale of DynamicPPL's
+`LogDensityFunction`, log-Jacobian included. Draws are read by position, so relabelling a
+chain does not change the estimate.
 
 The model must be the one that was sampled, with the same data. Conditioned variables and
 data arguments are observations; fixed variables (`fix`) are constants with no prior term;
@@ -175,8 +178,10 @@ data arguments are observations; fixed variables (`fix`) are constants with no p
 - the model has a discrete latent variable, or is marked with `setthreadsafe`;
 - a variable of the model has no value in the chain, the chain has a variable that the
   model does not, or the chain stores `missing` for a parameter;
-- the log joint recomputed from the model differs from the `logjoint` stored in the chain,
-  relative tolerance `1e-8`, at any draw;
+- a variable in the chain holds more or fewer values than the model reads from it;
+- the chain has no draws, or stores a `logjoint` that is not finite;
+- the log joint recomputed from the model differs from the stored `logjoint` `s` by more
+  than `min(1e-8 max(1, |s|), 1e-4)` at any draw;
 - the model's variables at some draw, or at some proposal draw, differ from those at the
   first draw;
 - the log density does not reproduce the recorded values at ten draws spread over the
@@ -206,11 +211,13 @@ function bridgesampling(
     rhat_limit::Real=DEFAULT_LIMITS.rhat_limit,
     nse_limit::Real=DEFAULT_LIMITS.nse_limit,
 )
-    tol >= 0 || throw(ArgumentError("`tol` must be ≥ 0, got $tol"))
+    tol = Float64(tol)
+    (isfinite(tol) && tol >= 0) ||
+        throw(ArgumentError("`tol` must be finite and ≥ 0, got $tol"))
     maxiter >= 0 || throw(ArgumentError("`maxiter` must be ≥ 0, got $maxiter"))
-    limits = (;
+    limits = _check_limits((;
         overlap_limit, weight_share_limit, chain_discrepancy_limit, rhat_limit, nse_limit
-    )
+    ))
 
     θ = _draws_array(draws)
     n, m, d = size(θ)
@@ -268,7 +275,7 @@ function bridgesampling(
     logs2 = log(N2) - log(N1e + N2)
 
     integer_params = _integer_params(θ)
-    rhat_max = _rhat_max(θ)
+    (; rhat_max, rhat_undefined) = _rhat_max(θ)
     nfit = length(fitrows) * m
 
     r = if all(==(-Inf), l2)
@@ -287,6 +294,7 @@ function bridgesampling(
         ess=N1e,
         s1=exp(logs1),
         rhat_max,
+        rhat_undefined,
         integer_params,
         proposal=g,
     )
@@ -353,6 +361,13 @@ function _estimate(θ1, l1, l2, logs1, logs2, N2, ess; tol, maxiter)
     )
     logz = sol.ρ + lstar
     (; nse, overlap) = _nse_overlap(l1, l2, logz, logs1, logs2)
+    isfinite(nse) || return _failed(
+        "the numerical standard error is $nse: the Monte Carlo standard error of the " *
+        "bridge terms at the posterior draws could not be computed",
+        size(l1, 2);
+        sol.iterations,
+        sol.bisection,
+    )
     share = _max_weight_share(x1 .- lstar, l2 .- lstar, logs1, logs2, sol.ρ)
 
     # Per chain: that chain's draws with the shared proposal draws.
@@ -369,6 +384,8 @@ function _estimate(θ1, l1, l2, logs1, logs2, N2, ess; tol, maxiter)
         xj = l1[:, j]
         lj = median(xj)
         s = _solve(xj .- lj, l2 .- lj, ls1, ls2; tol, maxiter)
+        # A failed per-chain solve leaves the chain undefined, which `_flags` reports.
+        isfinite(s.ρ) || return (NaN, NaN)
         lzj = s.ρ + lj
         return (lzj, _nse_overlap(l1[:, j:j], l2, lzj, ls1, ls2).nse)
     end
@@ -429,7 +446,7 @@ function _bisect(h, ρ0, tol, iterations)
     fail = (; ρ=NaN, converged=false, iterations, bisection=true)
     h0 = h(ρ0)
     iterations += 1
-    isfinite(h0) || return fail
+    isfinite(h0) || return (; fail..., iterations)
     abs(h0) < tol && return (; ρ=ρ0, converged=true, iterations, bisection=true)
     # Bracket: step away from ρ0 in the direction of the root, doubling the step.
     dir = h0 > 0 ? 1.0 : -1.0

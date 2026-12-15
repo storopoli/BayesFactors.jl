@@ -53,4 +53,22 @@ end
     @test_throws ArgumentError bridgesampling(gammapoisson(y .+ 1, α, θ), new)
     sym = FlexiChain{Symbol}(10, 1, Dict(Parameter(:λ) => rand(StableRNG(3), 10)))
     @test_throws ArgumentError bridgesampling(model, sym)
+
+    # `logdensities` would replace the recomputed log densities: rejected on the method for
+    # the 0.7 chain as on the others.
+    lj = parent(old[FlexiChains.Extra(:logjoint)])
+    calls = (
+        c -> bridgesampling(model, c; logdensities=lj),
+        c -> bridgesampling(StableRNG(4), model, c; logdensities=lj),
+    )
+    for chain in (old, new), f in calls
+        err = try
+            f(chain)
+            nothing
+        catch e
+            e
+        end
+        @test err isa ArgumentError
+        @test occursin("`logdensities`", err.msg)
+    end
 end
