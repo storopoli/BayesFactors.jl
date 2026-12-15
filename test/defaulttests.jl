@@ -3,7 +3,8 @@
 # closed forms, and bridge sampling of the two t-test models.
 
 using Distributions: Cauchy, InverseGamma, logpdf
-using QuadGK: quadgk
+using LogExpFunctions: log1pexp, logaddexp
+using QuadGK: gauss, quadgk
 using SpecialFunctions: logbeta, loggamma
 using TOML: TOML
 
@@ -58,24 +59,154 @@ function proportion_reference(y, n, p0, r)
     end
 end
 
-# Correlation test: Ly et al. (2016) eq. 27 with the hypergeometric series summed directly.
-function correlation_reference(r, n, κ)
-    setprecision(BigFloat, 128) do
-        κ, z = big(κ), big(r)^2
+# Correlation test: Ly et al. (2016) eq. 25 with the hypergeometric series summed directly,
+# after Euler's transformation ₂F₁(a, a; c; z) = (1 − z)^(c − 2a) ₂F₁(c − a, c − a; c; z)
+# when c < 2a, where the plain series converges too slowly near z = 1. `omz` is 1 − r², to
+# pass a value more precise than 1 − r² of a Float64 r. The precision grows with 1/κ, so
+# that the constant, a difference of log-gamma values of size 1/κ, stays exact.
+function correlation_reference(r, n, κ; omz=nothing)
+    prec = 256 + 2 * max(0, exponent(1 / κ))
+    setprecision(BigFloat, prec) do
+        κ = big(κ)
+        omz = omz === nothing ? 1 - big(r)^2 : big(omz)
+        z = 1 - omz
         a = (big(n) - 1) / 2
         c = (big(n) + 2 / κ) / 2
-        logC =
-            (1 - 2 / κ) * log(big(2.0)) + log(big(π)) / 2 -
-            (2 * loggamma(1 / κ) - loggamma(2 / κ)) + loggamma(c - big(0.5)) - loggamma(c)
+        b, pre = c > 2a ? (a, big(0.0)) : (c - a, (c - 2a) * log(omz))
         s, term, j = big(1.0), big(1.0), 0
         while true
-            term *= (a + j)^2 / ((c + j) * (j + 1)) * z
+            term *= (b + j)^2 / ((c + j) * (j + 1)) * z
             s += term
             j += 1
-            (term < s * big(10.0)^-30 && (a + j)^2 * z < (c + j) * (j + 1)) && break
+            (term < s * big(10.0)^-30 && (b + j)^2 * z < (c + j) * (j + 1)) && break
         end
-        return Float64(logC + log(s))
+        return Float64(correlation_logC(n, κ) + pre + log(s))
     end
+end
+
+# The constant of eq. 25 as printed, 2^(1 − 2/κ) √π / B(1/κ, 1/κ) · Γ(c − 1/2)/Γ(c), from
+# log-gamma values in the current BigFloat precision.
+function correlation_logC(n, κ)
+    κ = big(κ)
+    c = (big(n) + 2 / κ) / 2
+    return (1 - 2 / κ) * log(big(2.0)) + log(big(π)) / 2 -
+           (2 * loggamma(1 / κ) - loggamma(2 / κ)) + loggamma(c - big(0.5)) - loggamma(c)
+end
+
+# Gauss's formula at |r| = 1: ₂F₁(a, a; c; 1) = Γ(c)Γ(c − 2a)/Γ(c − a)² for c > 2a, with
+# c − 2a = 1/κ + 1 − n/2 exact for the Float64 κ.
+function correlation_gauss(n, κ)
+    setprecision(BigFloat, 256) do
+        κ = big(κ)
+        a = (big(n) - 1) / 2
+        c = (big(n) + 2 / κ) / 2
+        return Float64(
+            correlation_logC(n, κ) + loggamma(c) + loggamma(1 / κ + 1 - big(n) / 2) -
+            2 * loggamma(c - a),
+        )
+    end
+end
+
+# 1 − r² of data in BigFloat, from the stored Float64 values, at a precision where the sums
+# of these data are exact.
+function exact_omr2(x, y)
+    setprecision(BigFloat, 4096) do
+        X, Y = big.(x), big.(y)
+        dx, dy = X .- sum(X) / length(X), Y .- sum(Y) / length(Y)
+        sxy, sxx, syy = sum(dx .* dy), sum(abs2, dx), sum(abs2, dy)
+        return (sxx * syy - sxy^2) / (sxx * syy)
+    end
+end
+
+# t statistics of data in BigFloat, from the stored Float64 values.
+function big_t(x; μ0=0.0)
+    setprecision(BigFloat, 1024) do
+        X = big.(x) .- big(μ0)
+        n = length(X)
+        m = sum(X) / n
+        return Float64(m / (sqrt(sum(abs2, X .- m) / (n - 1)) / sqrt(big(n))))
+    end
+end
+function big_t(x, y)
+    setprecision(BigFloat, 1024) do
+        X, Y = big.(x), big.(y)
+        n1, n2 = length(X), length(Y)
+        mx, my = sum(X) / n1, sum(Y) / n2
+        sp = sqrt((sum(abs2, X .- mx) + sum(abs2, Y .- my)) / (n1 + n2 - 2))
+        return Float64((mx - my) / (sp * sqrt(big(1) / n1 + big(1) / n2)))
+    end
+end
+
+# The JZS Bayes factor for n = 2 (N = 2, ν = 1) at rscale = √2/2, so that N r² = 1: with
+# x = g^(−1/2) and A = 1 + t², BF₁₀ = √(2/π) ∫₀^∞ A x √(1 + x²) / (1 + A x²) e^(−x²/2) dx.
+# Taken over v = log x, where the integrand is σ(log A + 2v) √(1 + e^(2v)) e^(−e^(2v)/2),
+# flat from v ≈ −log(A)/2 to 0: unit cells at both ends, one cell between.
+function jzs_n2_reference(t)
+    setprecision(BigFloat, 128) do
+        lA = log1p(big(t)^2)
+        f(v) = exp(-log1p(exp(-lA - 2v)) + log1p(exp(2v)) / 2 - exp(2v) / 2)
+        L = floor(Float64(-lA / 2))
+        pts = big.(sort(unique(vcat((L - 40):1.0:min(L + 20, 6.0), -20.0:1.0:6.0))))
+        I, _ = quadgk(f, pts...; rtol=big(10.0)^-20)
+        return Float64(log(I) + log(2 / big(π)) / 2)
+    end
+end
+
+# The proportion Bayes factor at rscale = 1, where σ(λ − logit p₀) is uniform on (0, 1):
+# with α = p₀/(1 − p₀), BF₁₀ = (−log α − 1 + α)/((1 − α)²(1 − p₀)) for one success in one
+# trial and (α log α − α + 1)/((1 − α)²(1 − p₀)) for one failure.
+function proportion_uniform_reference(y, p0)
+    setprecision(BigFloat, 256) do
+        p = big(p0)
+        α = p / (1 - p)
+        num = y == 1 ? -log(α) - 1 + α : α * log(α) - α + 1
+        return Float64(log(num / ((1 - α)^2 * (1 - p))))
+    end
+end
+
+# log ∫ exp(lf) over [lo, hi] by 16-point Gauss-Legendre rules on cells of width h: a
+# brute-force reference with no mode finding and no adaptivity.
+const GAUSS16 = gauss(16)
+function bruteforce_logint(lf, lo, hi, h)
+    x, w = GAUSS16
+    v = Float64[]
+    wt = Float64[]
+    for a in lo:h:(hi - h / 2), k in eachindex(x)
+        push!(v, lf(a + h * (x[k] + 1) / 2))
+        push!(wt, w[k] * h / 2)
+    end
+    M = maximum(v)
+    return M + log(sum(wt .* exp.(v .- M)))
+end
+
+# The JZS integrand over u = log g, and the proportion integrand over λ, written from the
+# formulas on the Method page, for the brute-force scans.
+function jzs_bruteforce(t, N, ν, r)
+    function lf(u)
+        la = log1p(N * exp(u) * r^2)
+        x = 2 * log(abs(t)) - la - log(ν)
+        return -la / 2 - (ν + 1) / 2 * log1pexp(x) - log(2π) / 2 - u / 2 - exp(-u) / 2
+    end
+    return bruteforce_logint(lf, -12.0, 120.0, 0.125) + (ν + 1) / 2 * log1p(t^2 / ν)
+end
+function proportion_bruteforce(y, n, p0, r)
+    μ = log(p0) - log1p(-p0)
+    function lf(λ)
+        z = abs(λ - μ) / r
+        return -y * log1pexp(-λ) - (n - y) * log1pexp(λ) - z - 2 * log1pexp(-z) - log(r)
+    end
+    return bruteforce_logint(lf, -300.0, 300.0, 0.25) - (y * log(p0) + (n - y) * log1p(-p0))
+end
+# The correlation Bayes factor from Euler's integral for ₂F₁(a, a; c; z) itself, never
+# transformed, over w = logit t: the log integrand is −(c − a) log(1 + e^w) −
+# a log(1 − z + e^(−w)), which for z near 1 is flat over 0 < w < −log(1 − z) when c is
+# close to 2a.
+function correlation_bruteforce(r, n, κ)
+    a, c = (n - 1) / 2, (n + 2 / κ) / 2
+    lε = log1p(-abs(r)) + log1p(abs(r))
+    lf(w) = -(c - a) * log1pexp(w) - a * logaddexp(lε, -w)
+    logF = bruteforce_logint(lf, -60.0, 80.0 - lε, 0.125) - logbeta(a, c - a)
+    return setprecision(() -> Float64(correlation_logC(n, κ)), BigFloat, 256) + logF
 end
 
 # The correlation Bayes factor from first principles, in Float64: the stretched beta prior
@@ -89,8 +220,11 @@ function fisher_logbf(r, n, κ)
     return log(quadgk(f, -1.0, 0.0, 1.0; rtol=1e-11)[1] / J(0.0))
 end
 
-# N and ν of the t-test.
-jzs_sizes(n1, n2) = n2 == 0 ? (n1, n1 - 1) : (n1 * n2 / (n1 + n2), n1 + n2 - 2)
+# N and ν of the t-test, in BigFloat so that n1 n2 cannot overflow.
+function jzs_sizes(n1, n2)
+    n2 == 0 && return (n1, n1 - 1)
+    return big(n1) * n2 / (big(n1) + n2), big(n1) + n2 - 2
+end
 
 # The Julia result for a fixture.
 function fixture_bf(table, f)
@@ -266,9 +400,15 @@ const TDATA = [
     end
 
     @testset "Agreement with R" begin
-        for table in ("ttest", "proportion", "correlation")
+        # The intended number of comparisons per table, 1060 in all, so that the
+        # comparison cannot silently shrink; and fixture ids are unique.
+        tables = ("ttest", "proportion", "correlation")
+        ids = [f["id"] for table in tables for f in FIXTURES[table]]
+        @test allunique(ids)
+        @test map(t -> length(FIXTURES[t]), tables) == (675, 242, 326)
+        for (table, count) in zip(tables, (523, 242, 295))
             n, bad = disagreements(table)
-            @test n > 0
+            @test n == count
             @test isempty(bad)
         end
     end
@@ -319,7 +459,7 @@ const TDATA = [
         # R is wrong here: Julia agrees with the BigFloat reference recorded with the flag,
         # and R does not.
         flagged = [f for f in FIXTURES["ttest"] if get(f, "flagged", false)]
-        @test !isempty(flagged)
+        @test length(flagged) == 120
         @test all(f -> !isempty(f["flag_reason"]), flagged)
         @test all(f -> abs(f["logbf"] - f["reference_logbf"]) > 1e-6, flagged)
         @test isempty([
@@ -339,9 +479,9 @@ const TDATA = [
     end
 
     @testset "Where R failed" begin
-        for table in ("ttest", "correlation")
+        for (table, count) in (("ttest", 32), ("correlation", 31))
             n, bad = failures_against_bigfloat(table)
-            @test n > 0
+            @test n == count
             @test isempty(bad)
         end
         @test all(f -> f["status"] == "ok", FIXTURES["proportion"])
@@ -410,8 +550,8 @@ const TDATA = [
         @test isfinite(logbf(correlationbf(; r=1 - 1e-12, n=4, rscale=1)))
     end
 
-    @testset "Eq. 27 against the density of r" begin
-        # Ly et al. (2016) eq. 27 against first principles, `fisher_logbf` above.
+    @testset "Eq. 25 against the density of r" begin
+        # Ly et al. (2016) eq. 25 against first principles, `fisher_logbf` above.
         for (r, n, κ) in ((0.3, 5, 1 / 3), (-0.6, 10, 1.0), (0.8, 20, √3 / 3))
             @test abs(logbf(correlationbf(; r, n, rscale=κ)) - fisher_logbf(r, n, κ)) <=
                 1e-9
@@ -470,14 +610,20 @@ const TDATA = [
         @test log(floatmax()) < logbf(b) < Inf
         # And their inverses, far below floatmin.
         @test logbf(inv(b)) == -logbf(b)
-        # Very large samples.
-        for b in (
-            ttestbf(; t=1000, n1=100_000),
-            proportionbf(0, 1_000_000),
-            correlationbf(; r=0.999999, n=1_000_000),
-            correlationbf(; r=1 - 1e-12, n=10_000),
+        # Very large samples, against independent references.
+        for (b, ref) in (
+            (ttestbf(; t=1000, n1=100_000), jzs_reference(1000.0, 100_000, 99_999, √2 / 2)),
+            (proportionbf(0, 1_000_000), proportion_bruteforce(0, 1_000_000, 0.5, 0.5)),
+            (
+                correlationbf(; r=0.999999, n=1_000_000),
+                correlation_reference(0.999999, 1_000_000, 1 / 3),
+            ),
+            (
+                correlationbf(; r=1 - 1e-12, n=10_000),
+                correlation_reference(1 - 1e-12, 10_000, 1 / 3),
+            ),
         )
-            @test isfinite(logbf(b)) && logbf(b) > 0
+            @test abs(logbf(b) - ref) <= b.abserr
             @test b.abserr <= 1e-10 * abs(logbf(b))
         end
     end
@@ -507,7 +653,7 @@ const TDATA = [
         @test b isa BayesFactor
         @test b.models == ("alternative", "null")
         @test b.label == "JZS t-test, one-sample, rscale = 0.7071"
-        @test ttestbf(TDATA, TDATA .+ 0.1; paired=true).label ==
+        @test ttestbf(TDATA, 0.5 .* TDATA; paired=true).label ==
             "JZS t-test, paired, rscale = 0.7071"
         @test ttestbf(TDATA, TDATA[1:5]; rscale=1).label ==
             "JZS t-test, two-sample, rscale = 1.0"
@@ -656,6 +802,219 @@ const TDATA = [
         # A quadrature that fails throws rather than returning a number.
         @test_throws ErrorException BayesFactors._logintegral(u -> NaN, [0.0], 1.0)
         @test_throws ErrorException BayesFactors._logintegral(u -> 0.0, [0.0], 1.0)
+    end
+
+    @testset "Quadrature against brute force" begin
+        # A plateau or shoulder in the log integrand that a quadrature scaled by the
+        # curvature at the mode misses: the t-test with n = 2 and t ≥ 3e5, the proportion
+        # test with p0 ≤ 1e-14, the correlation test with c = 2a and r near 1. The
+        # references integrate on a fixed fine grid, with no mode finding.
+        worst = 0.0
+        for n in (2, 3, 5, 30), e in 0:0.5:8
+            t = 10.0^e
+            b = ttestbf(; t, n1=n)
+            d = abs(logbf(b) - jzs_bruteforce(t, n, n - 1, √2 / 2))
+            worst = max(worst, d / b.abserr)
+            @test d <= 1e-10
+        end
+        for (y, n) in ((2, 100), (1, 1), (5, 10), (50, 100), (0, 20)), e in 1:17
+            for r in (0.5, 1.0)
+                b = proportionbf(y, n; p0=10.0^-e, rscale=r)
+                d = abs(logbf(b) - proportion_bruteforce(y, n, 10.0^-e, r))
+                worst = max(worst, d / b.abserr)
+                @test d <= 1e-10
+            end
+        end
+        # n = 2/κ + 2: rscale 1/3 at n = 8, 1 at n = 4, 0.2 at n = 12.
+        for (n, κ) in ((8, 1 / 3), (4, 1.0), (12, 0.2)), k in 1:2:15
+            b = correlationbf(; r=1 - 10.0^-k, n, rscale=κ)
+            d = abs(logbf(b) - correlation_bruteforce(1 - 10.0^-k, n, κ))
+            worst = max(worst, d / b.abserr)
+            @test d <= 1e-10
+        end
+        # The reported error bounds the actual one, with a margin for the references' own
+        # rounding.
+        @test worst <= 1
+    end
+
+    @testset "Closed forms at extreme statistics" begin
+        # n = 2: Rouder's integral in closed form up to one flat integral (jzs_n2_reference),
+        # from t = 1e6 to the largest finite t.
+        @test abs(jzs_n2_reference(1e6) - 2.43183740325271458922) <= 1e-14
+        for t in (1e6, 1e15, 1e20, 1e100, 1e300, floatmax())
+            b = ttestbf(; t, n1=2)
+            @test abs(logbf(b) - jzs_n2_reference(t)) <= b.abserr
+            @test b.abserr <= 1e-10
+        end
+        # One trial, rscale = 1, p0 down to the smallest subnormal.
+        for p0 in (1e-17, 1e-20, 1e-100, 1e-300, 1e-320, nextfloat(0.0), 0.3, 1 - 1e-16)
+            for y in (0, 1)
+                b = proportionbf(y, 1; p0, rscale=1)
+                @test abs(logbf(b) - proportion_uniform_reference(y, p0)) <= b.abserr
+                @test b.abserr <= 1e-10
+            end
+        end
+        # A small rscale: log BF₁₀ = π²r²/6 (ℓ′² + ℓ″) + O(r⁴), with ℓ′ = y − n p0 and
+        # ℓ″ = −n p0 (1 − p0) the derivatives of the log likelihood at logit(p0), since
+        # the standard logistic distribution has variance π²/3.
+        for (y, n, p0) in ((30, 40, 0.5), (0, 100, 0.5), (3, 10, 0.01), (7, 7, 0.9))
+            for r in (1e-6, 1e-100, 1e-300)
+                b = proportionbf(y, n; p0, rscale=r)
+                ref = π^2 * r^2 / 6 * ((y - n * p0)^2 - n * p0 * (1 - p0))
+                @test abs(logbf(b) - ref) <= b.abserr
+                @test b.abserr <= 1e-10
+            end
+        end
+        # |r| = 1 with n just below 2/κ + 2: Gauss's formula, where c − 2a is small.
+        for (n, κ) in ((7, 0.4 * (1 - 1e-10)), (8, (1 - 1e-8) / 3), (20, 1 / 9 - 1e-12))
+            b = correlationbf(; r=1.0, n, rscale=κ)
+            @test abs(logbf(b) - correlation_gauss(n, κ)) <= max(b.abserr, 1e-12)
+        end
+        # Within rounding of the boundary the scale is taken to be on it: infinite.
+        @test logbf(correlationbf(; r=1.0, n=7, rscale=prevfloat(0.4))) == Inf
+        @test logbf(correlationbf(; r=1.0, n=7, rscale=nextfloat(0.4))) == Inf
+        @test logbf(correlationbf(; r=-1.0, n=20, rscale=1 / 9)) == Inf
+    end
+
+    @testset "Sample sizes past the Int range of n1 n2" begin
+        # At t = 0 the Bayes factor depends on N alone, so the two-sample test with
+        # n1 = n2 is the one-sample test with N = n1/2.
+        for n in (5_000_000_000, 2^32)
+            @test logbf(ttestbf(; t=0, n1=n, n2=n)) ≈ logbf(ttestbf(; t=0, n1=n ÷ 2)) atol =
+                1e-12
+        end
+        for (t, n1, n2) in ((2.5, 4_000_000_000, 5_000_000_000), (2.0, typemax(Int), 1))
+            b = ttestbf(; t, n1, n2)
+            @test abs(logbf(b) - jzs_reference(t, jzs_sizes(n1, n2)..., √2 / 2)) <= 1e-10
+        end
+        @test jzs_sizes(typemax(Int), 2)[1] > 1
+    end
+
+    @testset "Scale and location of the data" begin
+        x = [0.3, 1.2, -0.4, 0.8, 1.5, 0.2, 0.9, -0.1]
+        y = [1.1, 0.4, 2.0, 0.7, 1.9, 1.3, 0.5, 2.2, 0.8, 1.0, 1.6]
+        yp = y[1:length(x)]
+        one, two, prd = ttestbf(x; μ0=0.25), ttestbf(x, y), ttestbf(x, yp; paired=true)
+        cr = correlationbf(x, yp)
+        # A power of 2 changes nothing; any other factor changes the result by rounding.
+        for f in (2.0^600, 2.0^-600, 1e200, 1e-200, 1e300, 1e-300)
+            exact = f == 2.0^600 || f == 2.0^-600
+            for (b, b0) in (
+                (ttestbf(f .* x; μ0=f * 0.25), one),
+                (ttestbf(f .* x, f .* y), two),
+                (ttestbf(f .* x, f .* yp; paired=true), prd),
+                (correlationbf(f .* x, yp), cr),
+                (correlationbf(x, f .* yp), cr),
+            )
+                @test exact ? logbf(b) == logbf(b0) : abs(logbf(b) - logbf(b0)) <= 1e-12
+            end
+        end
+        # A shift that the stored values represent exactly changes nothing.
+        xi, yi = [0.0, 2.0, 2.0, 6.0], [4.0, 2.0, 8.0, 10.0, 6.0]
+        s = 1e16
+        @test logbf(ttestbf(xi .+ s; μ0=s)) == logbf(ttestbf(xi))
+        @test logbf(ttestbf(xi .+ s, yi .+ s)) ≈ logbf(ttestbf(xi, yi)) atol = 1e-12
+        @test logbf(ttestbf(xi .+ s, yi[1:4] .+ s; paired=true)) ≈
+            logbf(ttestbf(xi, yi[1:4]; paired=true)) atol = 1e-12
+        @test logbf(correlationbf(xi .+ s, yi[1:4])) ≈ logbf(correlationbf(xi, yi[1:4])) atol =
+            1e-12
+        # A shift that the stored values do not represent: the result is that of the
+        # stored values. [0, 1, 2] .+ 1e16 is stored as [1e16, 1e16, 1e16 + 2].
+        z = [0.0, 1.0, 2.0] .+ s
+        @test logbf(ttestbf(z)) ≈ logbf(ttestbf(; t=big_t(z), n1=3)) atol = 1e-12
+        @test logbf(ttestbf(z; μ0=s)) ≈ logbf(ttestbf(; t=big_t(z; μ0=s), n1=3)) atol =
+            1e-12
+        # Differences that Float64 does not hold exactly.
+        xs, ys = s .+ [0.0, 2.0, 4.0, 8.0], [0.5, 0.25, 0.75, 0.125]
+        @test logbf(ttestbf(xs, ys; paired=true)) ≈
+            logbf(ttestbf(; t=big_t(big.(xs) .- big.(ys)), n1=4)) atol = 1e-12
+        @test logbf(ttestbf(xs, ys)) ≈ logbf(ttestbf(; t=big_t(xs, ys), n1=4, n2=4)) atol =
+            1e-12
+        # Signed zeros are equal.
+        @test throws_with(ArgumentError, "data are constant") do
+            ttestbf([0.0, -0.0, 0.0])
+        end
+        @test throws_with(ArgumentError, "both samples are constant") do
+            ttestbf([0.0, -0.0], [1.0, 1.0])
+        end
+    end
+
+    @testset "Correlation within rounding of ±1" begin
+        # 1 − r² from the stored values, not from a Float64 r that rounds to 1. The bounds
+        # in the comment are those of the review that found the problem.
+        for (n, lo, hi) in
+            ((100, 1792.60930679, 1792.85951110), (50, 775.07010389, 775.58226993))
+            x = collect(1.0:n)
+            y = copy(x)
+            y[1] += 1e-6
+            b = correlationbf(x, y)
+            ref = correlation_reference(1.0, n, 1 / 3; omz=exact_omr2(x, y))
+            @test lo <= ref <= hi
+            @test abs(logbf(b) - ref) <= b.abserr
+        end
+        # Points that are not exactly on a line although they are within rounding of one.
+        x = collect(0.1 .* (1:20))
+        y = 3 .* x
+        omz = exact_omr2(x, y)
+        @test 0 < omz < 1e-30
+        b = correlationbf(x, y)
+        @test abs(logbf(b) - correlation_reference(1.0, 20, 1 / 3; omz)) <= b.abserr
+        # Points exactly on a line: r = ±1.
+        x = collect(1.0:100.0)
+        @test logbf(correlationbf(x, 2 .* x .+ 1)) == Inf
+        @test logbf(correlationbf(x[1:5], 3 .- 2 .* x[1:5])) ==
+            logbf(correlationbf(; r=-1.0, n=5))
+        # A summary r more precise than Float64.
+        r = big"0.999999999999999999"
+        b = correlationbf(; r, n=20)
+        @test abs(logbf(b) - correlation_reference(r, 20, 1 / 3; omz=1 - r^2)) <= b.abserr
+        @test logbf(correlationbf(; r=1 // 2, n=20)) ≈ logbf(correlationbf(; r=0.5, n=20)) atol =
+            1e-13
+    end
+
+    @testset "Narrow correlation prior" begin
+        # The constant of eq. 25 without the cancellation of terms of size 1/κ.
+        for κ in (1e-6, 1e-12, 1e-16, 1e-100), r in (0.0, 0.5)
+            b = correlationbf(; r, n=20, rscale=κ)
+            ref = correlation_reference(r, 20, κ)
+            @test abs(logbf(b) - ref) <= b.abserr
+            @test b.abserr <= 1e-11
+        end
+        # r = 0: the constant alone.
+        for (n, κ) in ((5, 1.0), (20, 1 / 3), (2000, 0.1))
+            b = correlationbf(; r=0, n, rscale=κ)
+            @test abs(logbf(b) - correlation_reference(0.0, n, κ)) <= max(b.abserr, 1e-14)
+        end
+    end
+
+    @testset "Inputs of other real types" begin
+        AE = ArgumentError
+        # Converted to Float64 before they are checked.
+        @test throws_with(AE, "outside the range of Float64") do
+            ttestbf(; t=big"1e500", n1=20)
+        end
+        @test throws_with(AE, "outside the range of Float64") do
+            ttestbf([big"1e500", 1.0, 2.0])
+        end
+        @test throws_with(AE, "outside the range of Float64") do
+            ttestbf([1.0, 2.0, 4.0]; μ0=big"1e400")
+        end
+        @test throws_with(AE, "rscale must be positive and finite") do
+            ttestbf(; t=2.0, n1=10, rscale=big"1e-400")
+        end
+        for p0 in (1 - big"1e-20", big"1e-400")
+            @test throws_with(AE, "strictly between 0 and 1") do
+                proportionbf(3, 10; p0)
+            end
+        end
+        @test throws_with(AE, "does not fit in an Int") do
+            ttestbf(; t=1.0, n1=big(2)^70)
+        end
+        # Other types give the result of their Float64 values.
+        @test logbf(ttestbf(Float32.(TDATA))) == logbf(ttestbf(Float64.(Float32.(TDATA))))
+        @test logbf(ttestbf(; t=big"2.5", n1=20)) == logbf(ttestbf(; t=2.5, n1=20))
+        @test logbf(proportionbf(3, 10; p0=1 // 4, rscale=1 // 2)) ==
+            logbf(proportionbf(3, 10; p0=0.25, rscale=0.5))
     end
 
     @testset "Bridge sampling of the two t-test models" begin
