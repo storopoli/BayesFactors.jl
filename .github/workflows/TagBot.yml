@@ -1,0 +1,29 @@
+name: TagBot
+
+on:
+  issue_comment:
+    types:
+      - created
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  TagBot:
+    if: github.event_name == 'workflow_dispatch' || github.actor == 'JuliaTagBot'
+    # TagBot runs in a container, which ubuntu-slim does not support
+    runs-on: ubuntu-latest
+    permissions:
+      # create tags and releases
+      contents: write
+      # open an issue when a release cannot be created
+      issues: write
+      # read merged pull requests for the changelog
+      pull-requests: read
+    steps:
+      - uses: JuliaRegistries/TagBot@v1
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          # A tag pushed with the deploy key triggers the Docs workflow;
+          # one pushed with GITHUB_TOKEN would not.
+          ssh: ${{ secrets.DOCUMENTER_KEY }}

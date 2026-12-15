@@ -24,8 +24,13 @@ Run from the repository root.
 
 - Core tests: `julia --project -e 'using Pkg; Pkg.test()'`
 - Turing tests: `julia --project=test/turing test/turing/runtests.jl`
-- Format: `julia -e 'using JuliaFormatter; format(".")'`
+- Format: `julia -e 'using JuliaFormatter; format(".")'`, with JuliaFormatter 2 in the
+  default environment. CI uses JuliaFormatter 2.
+- Docs, once per clone: `julia --project=docs -e 'using Pkg; Pkg.develop(path="."); Pkg.instantiate()'`
 - Docs: `julia --project=docs docs/make.jl`
+
+On newer Julia versions (seen on 1.13.5), `Pkg.develop(path=...)` writes a `[sources]`
+section into the environment's `Project.toml`. Do not commit it.
 
 If a command here does not match the repository, fix this file in the same pull
 request.

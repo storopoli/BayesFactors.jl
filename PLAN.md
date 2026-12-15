@@ -12,7 +12,7 @@ packages are marked **[R]** when read from source at the named tag (file and lin
 One pull request each, in this order.
 
 - [x] 0. Repository: licences, README, AGENTS.md, this file
-- [ ] 1. Package skeleton: `Project.toml`, module, test environments, Aqua, formatter, CI, docs scaffold
+- [x] 1. Package skeleton: `Project.toml`, module, test environments, Aqua, formatter, CI, docs scaffold
 - [ ] 2. Spike: chain to unconstrained draws to evidence on three conjugate Turing models (section 4)
 - [ ] 3. Evidence layer: proposal, iteration, NSE, diagnostics (section 3)
 - [ ] 4. Turing extension and extraction suite (section 4)
@@ -423,6 +423,13 @@ BayesFactors.jl/
   only. One FlexiChains 0.7 job. Coverage to Codecov.
 - Formatting: JuliaFormatter, Blue style, checked in CI.
 - Docs: Documenter, deployed to `gh-pages`, with a `DOCUMENTER_KEY` for tagged builds.
+  `checkdocs = :exports` counts the module itself as exported, so the module docstring must
+  appear in an `@docs` block.
+- `docs/`, `test/turing/` and `test/flexichains07/` cannot name the package by path, because
+  `[sources]` is not allowed. CI and local builds run `Pkg.develop` on the package in that
+  environment first. Newer Julia versions (seen on 1.13.5) then write a `[sources]` section
+  into the environment's `Project.toml`, which must not be committed. The core
+  `test/Project.toml` does not need this: `Pkg.test()` adds the package itself.
 
 Registration list for milestone 8:
 
