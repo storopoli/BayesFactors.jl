@@ -653,6 +653,8 @@ const TDATA = [
         @test b isa BayesFactor
         @test b.models == ("alternative", "null")
         @test b.label == "JZS t-test, one-sample, rscale = 0.7071"
+        @test ttestbf(TDATA; μ0=0.5).label ==
+            "JZS t-test, one-sample, rscale = 0.7071, μ0 = 0.5"
         @test ttestbf(TDATA, 0.5 .* TDATA; paired=true).label ==
             "JZS t-test, paired, rscale = 0.7071"
         @test ttestbf(TDATA, TDATA[1:5]; rscale=1).label ==
@@ -984,6 +986,119 @@ const TDATA = [
         for (n, κ) in ((5, 1.0), (20, 1 / 3), (2000, 0.1))
             b = correlationbf(; r=0, n, rscale=κ)
             @test abs(logbf(b) - correlation_reference(0.0, n, κ)) <= max(b.abserr, 1e-14)
+        end
+    end
+
+    @testset "Paired test with μ0" begin
+        AE = ArgumentError
+        # Positive values within a factor of 2 of each other: x .- y is exact (Sterbenz),
+        # so the paired test is the one-sample test on x .- y to the last bit.
+        x = 10 .+ randn(StableRNG(90), 12)
+        y = 10 .+ 0.8 .* randn(StableRNG(91), 12) .- 0.4
+        @test all(y ./ 2 .<= x .<= 2 .* y)
+        @test big.(x) .- big.(y) == big.(x .- y)
+        @test std(x .- y) > 0.5
+        for d0 in (0.0, 0.3, -1.25, 1e-3, 7.0)
+            b, b1 = ttestbf(x, y; paired=true, μ0=d0), ttestbf(x .- y; μ0=d0)
+            @test logbf(b) == logbf(b1)
+            @test b.abserr == b1.abserr
+            @test b.models == b1.models
+            @test b.label == (
+                if d0 == 0
+                    "JZS t-test, paired, rscale = 0.7071"
+                else
+                    "JZS t-test, paired, rscale = 0.7071, μ0 = $(round(d0; sigdigits=4))"
+                end
+            )
+            @test b1.label == replace(b.label, "paired" => "one-sample")
+            @test logbf(ttestbf(x, y; paired=true, μ0=d0, rscale=1)) ==
+                logbf(ttestbf(x .- y; μ0=d0, rscale=1))
+        end
+        @test ttestbf(x, y; paired=true, μ0=-1.25).label ==
+            "JZS t-test, paired, rscale = 0.7071, μ0 = -1.25"
+        @test ttestbf(x, y; paired=true, μ0=1 / 3).label ==
+            "JZS t-test, paired, rscale = 0.7071, μ0 = 0.3333"
+        # μ0 = 0 is the default, and -0.0 is 0.
+        @test logbf(ttestbf(x, y; paired=true, μ0=0)) == logbf(ttestbf(x, y; paired=true))
+        @test ttestbf(x, y; paired=true, μ0=-0.0).label ==
+            "JZS t-test, paired, rscale = 0.7071"
+        # The null value moves the Bayes factor: at the mean difference it favours the null.
+        d̄ = mean(x .- y)
+        @test logbf(ttestbf(x, y; paired=true, μ0=d̄)) < 0
+        @test logbf(ttestbf(x, y; paired=true, μ0=d̄ + 3)) > 3
+
+        # Differences that Float64 does not hold exactly: against the one-sample test on
+        # the rounded differences, and against the t statistic of the exact differences.
+        xd = [0.3, 1.2, -0.4, 0.8, 1.5, 0.2, 0.9, -0.1]
+        yd = [1.1, 0.4, 2.0, 0.7, 1.9, 1.3, 0.5, 2.2]
+        for d0 in (0.25, -0.6)
+            b = ttestbf(xd, yd; paired=true, μ0=d0)
+            @test logbf(b) ≈ logbf(ttestbf(xd .- yd; μ0=d0)) atol = 1e-12
+            @test logbf(b) ≈
+                logbf(ttestbf(; t=big_t(big.(xd) .- big.(yd); μ0=d0), n1=length(xd))) atol =
+                1e-12
+        end
+        xs, ys = 1e16 .+ [0.0, 2.0, 4.0, 8.0], [0.5, 0.25, 0.75, 0.125]
+        @test logbf(ttestbf(xs, ys; paired=true, μ0=1e16)) ≈
+            logbf(ttestbf(; t=big_t(big.(xs) .- big.(ys); μ0=1e16), n1=4)) atol = 1e-12
+
+        # Scale: a power of 2 applied to x, y and μ0 changes nothing; any other factor
+        # changes the result by rounding.
+        b0 = ttestbf(xd, yd; paired=true, μ0=0.25)
+        for f in (2.0^600, 2.0^-600, 1e200, 1e-200, 1e300, 1e-300)
+            b = ttestbf(f .* xd, f .* yd; paired=true, μ0=f * 0.25)
+            if f == 2.0^600 || f == 2.0^-600
+                @test logbf(b) == logbf(b0)
+            else
+                @test abs(logbf(b) - logbf(b0)) <= 1e-12
+            end
+        end
+        # Location: a shift of x and y that the stored values represent exactly changes
+        # nothing, and so does a shift of x matched by μ0.
+        xi, yi = [0.0, 2.0, 2.0, 6.0], [4.0, 2.0, 8.0, 10.0]
+        s = 1e16
+        for d0 in (0.0, 1.0, -3.0)
+            @test logbf(ttestbf(xi .+ s, yi .+ s; paired=true, μ0=d0)) ==
+                logbf(ttestbf(xi, yi; paired=true, μ0=d0))
+        end
+        @test logbf(ttestbf(xi .+ s, yi; paired=true, μ0=s)) ==
+            logbf(ttestbf(xi, yi; paired=true))
+        # Differences that overflow Float64 are halved, with μ0.
+        big1 = [1.0e308, 1.5e308, 0.5e308, 1.2e308]
+        b = ttestbf(big1, -big1 .+ [0.0, 1e300, 2e300, 0.0]; paired=true, μ0=1e308)
+        @test isfinite(logbf(b))
+        @test logbf(b) ≈ logbf(
+            ttestbf(;
+                t=big_t(big.(big1) .- big.(-big1 .+ [0.0, 1e300, 2e300, 0.0]); μ0=1e308),
+                n1=4,
+            ),
+        ) atol = 1e-12
+
+        # Input policy: μ0 converted to Float64 and finite, as for the one-sample test;
+        # constant differences after subtracting μ0 are an error.
+        @test throws_with(AE, "μ0 must be finite") do
+            ttestbf(xd, yd; paired=true, μ0=Inf)
+        end
+        @test throws_with(AE, "μ0 must be finite") do
+            ttestbf(xd, yd; paired=true, μ0=NaN)
+        end
+        @test throws_with(AE, "outside the range of Float64") do
+            ttestbf(xd, yd; paired=true, μ0=big"1e400")
+        end
+        @test logbf(ttestbf(xd, yd; paired=true, μ0=1 // 4)) == logbf(b0)
+        @test throws_with(AE, "differences are constant") do
+            ttestbf([1.0, 2.0, 3.0], [0.5, 1.5, 2.5]; paired=true, μ0=0.5)
+        end
+        # The two-sample test has no null difference.
+        for d0 in (0.5, -1, 1e-300)
+            @test throws_with(AE, "two-sample t-test has no null difference") do
+                ttestbf(xd, yd; μ0=d0)
+            end
+        end
+        @test logbf(ttestbf(xd, yd; μ0=0)) == logbf(ttestbf(xd, yd))
+        @test logbf(ttestbf(xd, yd; μ0=-0.0)) == logbf(ttestbf(xd, yd))
+        @test throws_with(AE, "μ0 must be finite") do
+            ttestbf(xd, yd; μ0=Inf)
         end
     end
 

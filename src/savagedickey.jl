@@ -40,7 +40,9 @@ Fields:
   `logdensity`, `nse`, `bandwidth` (on the unconstrained scale), `sensitivity`, `kish`,
   `ndraws` and `nchains`.
 - `prior`: the same for the prior draws, or `nothing` when the prior density is exact.
-- `flags`: the diagnostics that fired, as symbols, whether or not `warn` was set.
+- `flags`: the diagnostics that fired, as symbols, whether or not `warn` was set. They
+  describe the estimate as a whole, so `flags` is one vector, where a
+  [`BayesFactor`](@ref) holds one per model, and `inv` keeps it unchanged.
 
 `sensitivity` is the log density estimate at `θ₀` with bandwidth `h/2` minus the log
 density estimate at `θ₀` with bandwidth `2h`, both on the unconstrained scale. The smoothing
@@ -48,6 +50,10 @@ bias of a kernel estimate grows as `h²` for small `h`, so the bias of `log f̂`
 roughly `−sensitivity / 3.75`. It is reported apart from the NSE and never added to it.
 `kish` is the Kish effective number of draws under the kernel, `(Σkᵢ)² / Σkᵢ²` with `kᵢ`
 the kernel values.
+
+Stable API: [`logbf`](@ref), [`nse`](@ref), `inv` and the fields `failure`, `models`,
+`label` and `flags`; the other fields are for inspection and may change between minor
+versions, and the positional constructor is not public.
 """
 struct SavageDickeyEstimate <: AbstractBayesFactor
     logbf::Float64

@@ -201,6 +201,9 @@ evaluated at the proposal draws.
 
 ## The proposal
 
+The `proposal` keyword takes an [`AbstractProposal`](@ref). In this version the only
+subtype is [`NormalProposal`](@ref), and the interface for defining another is not public.
+
 `NormalProposal()` is fitted to the fitting draws: their mean, and their covariance through
 a Cholesky factor of their correlation matrix. When that matrix is too badly conditioned
 (condition number above `condlimit`, default `1e12`) or has no Cholesky factor, a ridge

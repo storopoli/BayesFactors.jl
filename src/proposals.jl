@@ -1,4 +1,39 @@
 """
+    AbstractProposal
+
+Supertype of the proposal distributions of [`bridgesampling`](@ref), which takes any
+subtype as its `proposal` keyword and stores it in the `proposal` field of the
+[`BridgeEstimate`](@ref).
+
+v0.1 has one subtype, [`NormalProposal`](@ref). The interface for defining another is not
+yet public, and may change in a minor version.
+"""
+abstract type AbstractProposal end
+
+# The internal proposal interface. `bridgesampling` calls only these functions on a
+# proposal `p`, so a new subtype needs methods for them and no change to `bridgesampling`:
+#
+# - `_isfitted(p) -> Bool`: `true` for a proposal that is ready to use (fixed); `false` for
+#   one that must first be fitted to the draws.
+# - `_dimension(p) -> Int`: the number of parameters of a proposal ready to use.
+# - `_fit(p, X::Matrix{Float64})`: the proposal fitted to `X`, a (draws, parameters)
+#   matrix of fitting draws, ready to use. It returns a proposal of the same type as `p`, so
+#   that the type of the result of `bridgesampling` follows from the type of `p`.
+# - `_rand(rng, p, n) -> Matrix{Float64}`: `n` draws as a (parameters, draws) matrix.
+# - `_logpdf(p, X::Matrix{Float64}) -> Vector{Float64}`: the normalised log density at each
+#   column of `X`, a (parameters, draws) matrix.
+#
+# Two have defaults:
+#
+# - `_proposal_flag(p, nfit, nparams)`: the warning text of the `:proposal` flag, or
+#   `nothing` when the flag does not fire. Default `nothing`.
+# - `_summary(p) -> String`: what the `proposal:` line of the printed `BridgeEstimate` says
+#   about the fitted proposal. Default the name of the type.
+
+_proposal_flag(::AbstractProposal, nfit, nparams) = nothing
+_summary(p::AbstractProposal) = string(nameof(typeof(p)))
+
+"""
     NormalProposal(; condlimit = 1e12)
     NormalProposal(μ::AbstractVector, Σ::AbstractMatrix)
 
@@ -36,7 +71,7 @@ Its `covariance` field is one of `:unfitted`, `:fixed`, `:full`, `:ridge` or `:d
 the fitting draws' correlation matrix (`NaN` when it was not computed). `mean(p)` and
 `cov(p)` from `Statistics` return the mean and covariance.
 """
-struct NormalProposal
+struct NormalProposal <: AbstractProposal
     mean::Vector{Float64}
     chol::LowerTriangular{Float64,Matrix{Float64}}
     covariance::Symbol
@@ -77,6 +112,19 @@ end
 
 _isfitted(p::NormalProposal) = p.covariance !== :unfitted
 _dimension(p::NormalProposal) = length(p.mean)
+_summary(p::NormalProposal) = string(p.covariance, " covariance")
+
+# The ridge and diagonal fallbacks fire the `:proposal` flag.
+function _proposal_flag(p::NormalProposal, nfit, nparams)
+    p.covariance in (:ridge, :diagonal) || return nothing
+    why = if isnan(p.cond)
+        "$nfit fitting draws for $nparams parameters"
+    else
+        "correlation matrix condition number $(round(p.cond; sigdigits=3)), " *
+        "$nfit fitting draws for $nparams parameters"
+    end
+    return "the proposal used the $(p.covariance) fallback ($why)"
+end
 
 function Statistics.mean(p::NormalProposal)
     _isfitted(p) || throw(ArgumentError("the proposal has not been fitted"))

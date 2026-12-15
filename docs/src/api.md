@@ -14,6 +14,7 @@ nse
 ```@docs
 bridgesampling
 BridgeEstimate
+AbstractProposal
 NormalProposal
 ```
 

@@ -136,6 +136,17 @@ e = bridgesampling(rng, Mixture(0.5), draws; warn = false)
 e.flags, e.chain_discrepancy
 ```
 
+## Flags in comparisons
+
+[`bayesfactor`](@ref) and [`posterior_probabilities`](@ref) carry the flags of each
+bridge sampling estimate into their result, in its `flags` field, and print them. Each
+also emits one warning that names the models whose estimates have flags; `warn = false`
+silences it. The last estimate above against the exact log evidence of 0:
+
+```@example diag
+bayesfactor(e, LogEvidence(0.0); models = ("bridge", "exact"), warn = false)
+```
+
 ## Savage-Dickey
 
 | Flag | Fires when | Default |
@@ -164,6 +175,9 @@ too large. A smaller bandwidth trades bias for NSE; for a prior with a closed fo
 the distribution instead of draws.
 
 `:nse` fires above 0.1. More draws reduce it.
+
+The flags of a Savage-Dickey estimate describe the estimate as a whole, so they stay in
+one vector, and `inv` keeps them as they are.
 
 ## What no diagnostic detects
 

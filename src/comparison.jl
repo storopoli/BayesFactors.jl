@@ -29,23 +29,29 @@ Fields:
   error of a quadrature. It is never added to `nse`.
 - `models`: the names of the two models, numerator first.
 - `label`: what was computed, for example the test and its prior scale. May be empty.
+- `flags`: the diagnostic flags of the two evidence estimates, a tuple of two
+  `Vector{Symbol}` in the order of `models`. Empty for an evidence that records none, such
+  as a [`LogEvidence`](@ref), and for the default tests.
 
 Use [`logbf`](@ref) and [`nse`](@ref) for the first two. `inv(bf)` swaps the models and
-negates the log Bayes factor; the errors are unchanged.
+their flags and negates the log Bayes factor; the errors are unchanged.
 
 `show` prints the log Bayes factor ± NSE and the Bayes factor with the interval
 `exp(logbf ± 1.96 nse)`, which covers numerical error only. A Bayes factor outside the
-`Float64` range is printed as a power of ten.
+`Float64` range is printed as a power of ten. A model whose estimate has flags gets a line
+`flags (name): ...`. The one-line form, as in an array, names the models.
 
 # Construction
 
 Estimators in this package build values with
 
-    BayesFactor(logbf; nse = 0.0, abserr = 0.0, models = ("alternative", "null"), label = "")
+    BayesFactor(logbf; nse = 0.0, abserr = 0.0, models = ("alternative", "null"),
+                label = "", flags = (Symbol[], Symbol[]))
 
-or the positional form `BayesFactor(logbf, nse, abserr, models, label)`. `logbf` may be
-infinite but not `NaN`, and a finite `logbf` outside the `Float64` range is an error. `nse`
-must be finite and ≥ 0; `abserr` must be ≥ 0.
+or the positional form `BayesFactor(logbf, nse, abserr, models, label)`, which has no
+flags. `logbf` may be infinite but not `NaN`, and a finite `logbf` outside the `Float64`
+range is an error. `nse` must be finite and ≥ 0; `abserr` must be ≥ 0. The flags are
+copied.
 """
 struct BayesFactor <: AbstractBayesFactor
     logbf::Float64
@@ -53,12 +59,14 @@ struct BayesFactor <: AbstractBayesFactor
     abserr::Float64
     models::Tuple{String,String}
     label::String
+    flags::Tuple{Vector{Symbol},Vector{Symbol}}
     function BayesFactor(
         logbf::Real,
         nse::Real,
         abserr::Real,
         models::Tuple{AbstractString,AbstractString},
         label::AbstractString,
+        flags::Tuple{AbstractVector{Symbol},AbstractVector{Symbol}}=(Symbol[], Symbol[]),
     )
         l = _float64(logbf, "the log Bayes factor")
         se = Float64(nse)
@@ -68,7 +76,14 @@ struct BayesFactor <: AbstractBayesFactor
             ArgumentError("the numerical standard error must be finite and ≥ 0, got $nse"),
         )
         err >= 0 || throw(ArgumentError("the deterministic error must be ≥ 0, got $abserr"))
-        return new(l, se, err, (String(models[1]), String(models[2])), String(label))
+        return new(
+            l,
+            se,
+            err,
+            (String(models[1]), String(models[2])),
+            String(label),
+            (collect(Symbol, flags[1]), collect(Symbol, flags[2])),
+        )
     end
 end
 
@@ -78,26 +93,42 @@ function BayesFactor(
     abserr::Real=0.0,
     models::Tuple{AbstractString,AbstractString}=("alternative", "null"),
     label::AbstractString="",
+    flags::Tuple{AbstractVector{Symbol},AbstractVector{Symbol}}=(Symbol[], Symbol[]),
 )
-    return BayesFactor(logbf, nse, abserr, models, label)
+    return BayesFactor(logbf, nse, abserr, models, label, flags)
 end
 
 logbf(bf::BayesFactor) = bf.logbf
 nse(bf::BayesFactor) = bf.nse
 function Base.inv(bf::BayesFactor)
-    return BayesFactor(-bf.logbf, bf.nse, bf.abserr, reverse(bf.models), bf.label)
+    return BayesFactor(
+        -bf.logbf, bf.nse, bf.abserr, reverse(bf.models), bf.label, reverse(bf.flags)
+    )
+end
+
+# Equality by value, as before the flags (vectors) were added.
+function Base.:(==)(a::BayesFactor, b::BayesFactor)
+    return all(i -> isequal(getfield(a, i), getfield(b, i)), 1:fieldcount(BayesFactor))
+end
+function Base.hash(bf::BayesFactor, h::UInt)
+    return hash(
+        ntuple(i -> getfield(bf, i), fieldcount(BayesFactor)), hash(:BayesFactor, h)
+    )
 end
 
 function Base.show(io::IO, bf::BayesFactor)
     print(io, "BayesFactor(", bf.logbf, ", nse = ", bf.nse)
     bf.abserr > 0 && print(io, ", abserr = ", bf.abserr)
-    print(io, ")")
+    print(io, ", models = ", bf.models, ")")
     return nothing
 end
 
 function Base.show(io::IO, ::MIME"text/plain", bf::BayesFactor)
     print(io, "BayesFactor: ", _header(bf))
     _print_bf(io, bf.logbf, bf.nse, bf.abserr)
+    for (name, f) in zip(bf.models, bf.flags)
+        isempty(f) || print(io, "\n  flags (", name, "): ", join(f, ", "))
+    end
     return nothing
 end
 
@@ -162,7 +193,7 @@ end
 
 """
     bayesfactor(e1::AbstractEvidence, e2::AbstractEvidence;
-                models = ("first", "second")) -> BayesFactor
+                models = ("first", "second"), warn = true) -> BayesFactor
 
 The Bayes factor of the model behind `e1` over the model behind `e2`:
 `log BF₁₂ = ℓ̂₁ − ℓ̂₂`, with numerical standard error `√(nse₁² + nse₂²)`.
@@ -173,6 +204,10 @@ draws can be correlated, and then the NSE is wrong in either direction.
 
 A failed estimate (log evidence `NaN`) is an error that gives the reason, and so is an NSE
 that is `NaN` or infinite. `models` names the two models for printing.
+
+The diagnostic flags of each estimate (the `flags` field of a [`BridgeEstimate`](@ref))
+are carried into the result's `flags`, and printed with it. With `warn = true`, one warning
+names the models whose estimates have flags.
 
 ```jldoctest
 julia> bf = bayesfactor(LogEvidence(-10.0, 0.03), LogEvidence(-12.5, 0.04));
@@ -185,6 +220,7 @@ function bayesfactor(
     e1::AbstractEvidence,
     e2::AbstractEvidence;
     models::Tuple{AbstractString,AbstractString}=("first", "second"),
+    warn::Bool=true,
 )
     _check_evidence(e1, "the first evidence estimate")
     _check_evidence(e2, "the second evidence estimate")
@@ -194,12 +230,27 @@ function bayesfactor(
             "both log evidences are $(logevidence(e1)); the Bayes factor is undefined"
         ),
     )
-    return BayesFactor(l, hypot(nse(e1), nse(e2)), 0.0, models, "")
+    flags = (_evidence_flags(e1), _evidence_flags(e2))
+    warn && _warn_flags(models, flags)
+    return BayesFactor(l, hypot(nse(e1), nse(e2)), 0.0, models, "", flags)
 end
 
 # The reason an estimate failed, when it records one.
 _failure(::AbstractEvidence) = nothing
 _failure(e::BridgeEstimate) = e.failure
+
+# The diagnostic flags of an estimate, a new vector; none for an evidence that records none.
+_evidence_flags(::AbstractEvidence) = Symbol[]
+_evidence_flags(e::BridgeEstimate) = copy(e.flags)
+
+# One warning naming the models whose estimates have flags, and the flags.
+function _warn_flags(names, flags)
+    parts = [
+        string(n, " (", join(f, ", "), ")") for (n, f) in zip(names, flags) if !isempty(f)
+    ]
+    isempty(parts) || @warn "evidence estimates with diagnostic flags: " * join(parts, "; ")
+    return nothing
+end
 
 function _check_evidence(e, what)
     if isnan(logevidence(e))
@@ -226,20 +277,26 @@ Posterior model probabilities with their numerical standard errors, the result o
 [`posterior_probabilities`](@ref).
 
 `p[:name]` or `p[i]` gives the posterior probability of a model, by name or by position in
-the order the models were given. `keys(p)` lists the names. The fields are named tuples
-in that order, so `p.nse.name` and `p.nse[i]` both work:
+the order the models were given. `keys(p)` lists the names, and `haskey(p, :name)`,
+`values(p)` and `pairs(p)` work as for the named tuple of probabilities. The fields are
+named tuples in that order, so `p.nse.name` and `p.nse[i]` both work:
 
 - `probabilities`: posterior probabilities;
 - `nse`: their numerical standard errors, first-order (delta method);
 - `prior`: the prior probabilities, normalised;
-- `logevidence`, `logevidence_nse`: the log evidences and their NSEs that went in.
+- `logevidence`, `logevidence_nse`: the log evidences and their NSEs that went in;
+- `flags`: the diagnostic flags of each evidence estimate, a `Vector{Symbol}` per model,
+  empty for an evidence that records none.
+
+`show` adds the flags of a model to its line when it has any.
 """
-struct ModelProbabilities{T<:NamedTuple}
+struct ModelProbabilities{T<:NamedTuple,F<:NamedTuple}
     probabilities::T
     nse::T
     prior::T
     logevidence::T
     logevidence_nse::T
+    flags::F
 end
 
 Base.getindex(p::ModelProbabilities, i::Integer) = p.probabilities[i]
@@ -249,6 +306,19 @@ function Base.getindex(p::ModelProbabilities, name::Symbol)
 end
 Base.keys(p::ModelProbabilities) = keys(p.probabilities)
 Base.length(p::ModelProbabilities) = length(p.probabilities)
+Base.haskey(p::ModelProbabilities, k::Union{Integer,Symbol}) = haskey(p.probabilities, k)
+Base.values(p::ModelProbabilities) = values(p.probabilities)
+Base.pairs(p::ModelProbabilities) = pairs(p.probabilities)
+
+# Equality by value, as before the flags (vectors) were added.
+function Base.:(==)(a::ModelProbabilities, b::ModelProbabilities)
+    return all(i -> isequal(getfield(a, i), getfield(b, i)), 1:fieldcount(typeof(a)))
+end
+function Base.hash(p::ModelProbabilities, h::UInt)
+    return hash(
+        ntuple(i -> getfield(p, i), fieldcount(typeof(p))), hash(:ModelProbabilities, h)
+    )
+end
 
 function Base.show(io::IO, p::ModelProbabilities)
     print(io, "ModelProbabilities(", p.probabilities, ")")
@@ -264,12 +334,14 @@ function Base.show(io::IO, ::MIME"text/plain", p::ModelProbabilities)
         print(io, "\n  ", rpad(string(k, ":"), width), " ")
         print(io, _value_string(p.probabilities[k], p.nse[k]))
         uniform || print(io, ", prior ", round(p.prior[k]; sigdigits=4))
+        isempty(p.flags[k]) || print(io, ", flags: ", join(p.flags[k], ", "))
     end
     return nothing
 end
 
 """
-    posterior_probabilities(es::NamedTuple; prior = nothing) -> ModelProbabilities
+    posterior_probabilities(es::NamedTuple; prior = nothing,
+                            warn = true) -> ModelProbabilities
 
 Posterior model probabilities from log evidences: `pₖ = softmax(ℓ̂ₖ + log πₖ)`, computed in
 log space, so a common shift of every log evidence changes nothing.
@@ -288,6 +360,10 @@ which assumes independent evidence estimates (each from its own posterior and pr
 draws) and small NSEs. A warning is emitted when any NSE exceeds 0.5, where the linear
 approximation is poor.
 
+The diagnostic flags of each estimate (the `flags` field of a [`BridgeEstimate`](@ref))
+are carried into the result's `flags`, and a warning names the models whose estimates
+have flags. `warn = false` silences both warnings.
+
 A failed estimate (log evidence `NaN`) is an error that gives the reason, and so is an NSE
 that is `NaN` or infinite. See [`ModelProbabilities`](@ref) for access to the result.
 
@@ -298,7 +374,7 @@ julia> round(p[:a]; digits = 12), round(p[2]; digits = 12)
 (0.75, 0.25)
 ```
 """
-function posterior_probabilities(es::NamedTuple; prior=nothing)
+function posterior_probabilities(es::NamedTuple; prior=nothing, warn::Bool=true)
     isempty(es) && throw(ArgumentError("no models given"))
     names = keys(es)
     for k in names
@@ -333,12 +409,14 @@ function posterior_probabilities(es::NamedTuple; prior=nothing)
         # The norm is computed with scaling, so the squares cannot underflow.
         return p[k] * LinearAlgebra.norm(terms)
     end
-    if any(>(0.5), σ)
+    flags = map(_evidence_flags, es)
+    if warn && any(>(0.5), σ)
         @warn "an NSE exceeds 0.5 (largest $(round(maximum(σ); sigdigits=2))): the " *
             "delta-method standard errors of the probabilities are unreliable"
     end
+    warn && _warn_flags(names, values(flags))
     nt(v) = NamedTuple{names}(Tuple(v))
-    return ModelProbabilities(nt(p), nt(se), nt(π), nt(ℓ), nt(σ))
+    return ModelProbabilities(nt(p), nt(se), nt(π), nt(ℓ), nt(σ), flags)
 end
 
 # Prior probabilities and their logs from positive, finite weights. The weights are divided
