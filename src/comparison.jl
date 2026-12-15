@@ -292,7 +292,7 @@ A failed estimate (log evidence `NaN`) is an error that gives the reason. See
 ```jldoctest
 julia> p = posterior_probabilities((; a = LogEvidence(-1.0), b = LogEvidence(-1.0 - log(3))));
 
-julia> p[:a], p[2]
+julia> round(p[:a]; digits = 12), round(p[2]; digits = 12)
 (0.75, 0.25)
 ```
 """
