@@ -24,7 +24,8 @@ One pull request each, in this order.
 - [x] 10. Review fixes: evidence layer, comparison layer and Savage-Dickey
 - [x] 11. Review fixes: default tests
 - [x] 12. Review fixes: Turing extension
-- [ ] 13. Release: delete this file, check the registration list in section 8
+- [x] 13. API changes before the release (section 2)
+- [ ] 14. Release: delete this file, check the registration list in section 8
 
 After the release, in other repositories: a companion script and a lecture section for
 `storopoli/Bayesian-Statistics`, and a blog post (section 9).
@@ -117,6 +118,13 @@ LogEvidence(value, nse = 0.0)   # analytic values or other estimators
   proposal (checked symmetric and positive definite); it ignores `split` and every draw goes
   into the estimator. `split = false` with a fitted proposal uses every draw both to fit and in
   the estimator.
+- `proposal::AbstractProposal` (milestone 13). `NormalProposal <: AbstractProposal` is the
+  only subtype in v0.1, and `BridgeEstimate{P}` has `proposal::P`, so warp-III (v0.2) can be
+  added without changing either. `bridgesampling` calls only internal functions that
+  dispatch on the proposal type (`_isfitted`, `_dimension`, `_fit`, `_rand`, `_logpdf`, and
+  `_proposal_flag` and `_summary` with defaults), described in a comment in
+  `src/proposals.jl`. That interface is not public in v0.1; a test-only diagonal normal
+  proposal runs through it.
 - `nproposal` is `N₂`, the number of proposal draws; `nothing` means `N₁`, the number of
   posterior draws in the estimator.
 - `logdensities` holds `logdensity(ℓ, θ)` at every posterior draw: size `(draws, chains)`, or
@@ -129,7 +137,10 @@ LogEvidence(value, nse = 0.0)   # analytic values or other estimators
   `nfit`, `nproposal`, `ess` (`N₁ₑ`), `s1`, `overlap`, `max_weight_share`,
   `chain_logevidence`, `chain_nse`, `chain_discrepancy`, `rhat_max`, `integer_params`, the
   proposal, the log ratios `l1` (a `(draws, chains)` matrix) and `l2`, and `flags`, the
-  diagnostics that fired.
+  diagnostics that fired. Its docstring says which parts are stable (`logevidence`, `nse`,
+  `flags`, `failure`, `converged`, `ndraws`, `nchains`, `nparams`, `ess` and the diagnostic
+  values with threshold keywords) and that the rest, and its positional constructor, may
+  change between minor versions (milestone 13).
 - A failed estimate has `logevidence = NaN` and `bayesfactor` refuses it.
 
 ```
@@ -146,8 +157,8 @@ NSE's second significant digit.
 ### Comparison
 
 ```julia
-bayesfactor(e1, e2; models = ("first", "second")) -> BayesFactor   # logbf, nse, inv
-posterior_probabilities(es::NamedTuple; prior = nothing) -> ModelProbabilities
+bayesfactor(e1, e2; models = ("first", "second"), warn = true) -> BayesFactor   # logbf, nse, inv
+posterior_probabilities(es::NamedTuple; prior = nothing, warn = true) -> ModelProbabilities
 savagedickey(draws, prior::UnivariateDistribution, θ0;
              support = extrema(prior), bandwidth = :silverman, warn = true,
              nse_limit = 0.1, kish_limit = 30, smoothing_limit = 8) -> SavageDickeyEstimate
@@ -160,7 +171,9 @@ from its own chains and its own proposal draws. The docstrings say so.
 
 - Types: `AbstractBayesFactor` with `logbf`, `nse`, `inv` and the fields `models` (the two
   names, numerator first) and `label` (what was computed; may be empty). `BayesFactor` holds
-  `logbf`, `nse`, `abserr`, `models`, `label`. `SavageDickeyEstimate` (section 5) is the
+  `logbf`, `nse`, `abserr`, `models`, `label` and `flags`, the two estimates' flags as a
+  tuple of two `Vector{Symbol}` (milestone 13; empty from `LogEvidence` and the default
+  tests). `inv` swaps them with the models; `==` and `hash` compare by value. `SavageDickeyEstimate` (section 5) is the
   other subtype, so the diagnostics stay on the result and `inv` keeps them. This mirrors
   `AbstractEvidence`, `LogEvidence` and `BridgeEstimate`.
 - Bayes factor: `log BF₁₂ = ℓ̂₁ − ℓ̂₂` with `nse = √(nse₁² + nse₂²)`. A failed estimate
@@ -190,6 +203,14 @@ from its own chains and its own proposal draws. The docstrings say so.
   a probability; the fields `probabilities`, `nse`, `prior`, `logevidence` and
   `logevidence_nse` are named tuples, so `p.nse.name` and `p.nse[i]` both work.
 - `BayesFactor` keeps Monte Carlo error in `nse` and quadrature error in `abserr`.
+- Flags (milestone 13): `bayesfactor` and `posterior_probabilities` copy each
+  `BridgeEstimate`'s flags into the result, print them only when there are any (a line
+  `flags (name): ...` per flagged model; `, flags: ...` on a model's line of
+  `ModelProbabilities`), and emit one warning naming the flagged models. `warn = false`
+  silences it, and for `posterior_probabilities` also the NSE warning. `ModelProbabilities`
+  has `flags`, a named tuple of `Vector{Symbol}`, and `haskey`, `values` and `pairs`. The
+  one-line `show` of `BayesFactor` ends with `models = (...)`. `SavageDickeyEstimate` keeps
+  one `flags` vector for the estimate as a whole, and `inv` keeps it.
 - For milestone 6: build results with `BayesFactor(logbf; abserr, label)`, which defaults to
   `nse = 0` and `models = ("alternative", "null")`, with a label such as `"JZS t-test,
   one-sample, rscale = 0.7071"`. `logbf` may be `±Inf` but not `NaN`; there is no failure field,
@@ -206,7 +227,7 @@ BayesFactor: alt over null
 
 ```julia
 ttestbf(x; μ0 = 0, rscale = √2/2)                # one-sample
-ttestbf(x, y; paired = false, rscale = √2/2)     # two-sample (pooled variance) or paired
+ttestbf(x, y; paired = false, μ0 = 0, rscale = √2/2)  # two-sample or paired
 ttestbf(; t, n1, n2 = 0, rscale = √2/2)          # from summary statistics
 proportionbf(y, n; p0 = 0.5, rscale = 1/2)
 correlationbf(x, y; rscale = 1/3)
@@ -217,7 +238,10 @@ Each returns a `BayesFactor` (alternative over null) with `nse = 0`, `abserr` fr
 quadrature and rounding (0 only for an infinite result; the correlation test at r = 0 needs
 no quadrature), and a label naming the test and scale: `"JZS t-test, one-sample, rscale =
 0.7071"` (also `paired`, `two-sample`), `"proportion test, rscale = 0.5, p0 = 0.5"`, `"correlation test, rscale = 0.3333"`. The
-labels say `rscale` because `r` is also the sample correlation. The summary form of the
+labels say `rscale` because `r` is also the sample correlation. The paired test takes `μ0`
+(milestone 13): the one-sample test on the exact differences less `μ0`, with
+`", μ0 = ..."` appended to the label when `μ0 ≠ 0`; the two-sample test refuses a nonzero
+`μ0`. The summary form of the
 correlation test takes `r` and `n`, as `ttestbf` takes `t`, `n1` and `n2`; the proportion test
 needs none, since `y` and `n` are already its summary statistics.
 
@@ -1090,7 +1114,7 @@ BayesFactors.jl/
   into the environment's `Project.toml`, which must not be committed. The core
   `test/Project.toml` does not need this: `Pkg.test()` adds the package itself.
 
-Registration list for milestone 13:
+Registration list for milestone 14:
 
 1. Upper-bounded compat for every dependency, weak dependency and extra.
 2. The registry's licence check finds an OSI licence in `LICENSE-MIT` or `LICENSE-APACHE`.
