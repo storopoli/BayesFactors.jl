@@ -19,7 +19,8 @@ One pull request each, in this order.
 - [x] 5. Comparison layer: `bayesfactor`, `posterior_probabilities`, Savage-Dickey (sections 2, 5)
 - [x] 6. Default tests: t, proportion, correlation, with R fixtures (section 6)
 - [x] 7. Docs and README usage
-- [ ] 8. Release: delete this file, check the registration list in section 8
+- [x] 8. Textbook data sets in the R fixtures (section 7)
+- [ ] 10. Release: delete this file, check the registration list in section 8
 
 After the release, in other repositories: a companion script and a lecture section for
 `storopoli/Bayesian-Statistics`, and a blog post (section 9).
@@ -875,11 +876,19 @@ As built (milestone 6) **[O]**:
   `BigFloat` value. The generator uses no random numbers (data come from fixed formulas),
   so a rerun gives the same file apart from the date. Flags are listed in the generator, keyed
   by `id`. The tests check that every `ok` value is finite and every failure has a message.
-- 1224 fixtures: 660 t (560 `ttest.tstat`, 60 one-sample, 20 paired and 20 two-sample
-  `ttestBF`), 240 proportion, 324 correlation (data recorded for n ≤ 50). 1161 have a value
-  from R; 1041 are compared with R, 120 are flagged, and 63 are failures: 32 two-sample
-  `ttest.tstat` calls with a group of one ("not enough observations") and 31 correlations
-  where the series did not converge.
+- 1243 fixtures: 675 t (560 `ttest.tstat`, 63 one-sample, 23 paired and 29 two-sample
+  `ttestBF`), 242 proportion, 326 correlation (data recorded for n ≤ 50, and for the
+  textbook cases). 1180 have a value from R; 1060 are compared with R, 120 are flagged, and
+  63 are failures: 32 two-sample `ttest.tstat` calls with a group of one ("not enough
+  observations") and 31 correlations where the series did not converge.
+- Textbook cases (milestone 8): 19 of the fixtures, each with `dataset` and the R `call`,
+  appended after the correlation table so that the earlier fixtures are unchanged. From R's
+  datasets package: `sleep` paired (the example in `?ttestBF`), two-sample and one-sample on
+  the differences; `ToothGrowth` `len` by `supp`; `chickwts` horsebean against linseed (the
+  vignette's two-sample example); each at `"medium"`, `"wide"` and `"ultrawide"`. `iris`
+  Sepal.Length with Sepal.Width (`?correlationBF`) and `mtcars` mpg with wt at the default
+  scale. Proportions at the default scale: 15 of 25 at p₀ = ½ (`?proportionBF`) and the
+  vignette's 682 of 925 at p₀ = ¾. Julia is within 1.8e-10 of R on all 19.
 - Largest `|Julia − R|` over the compared fixtures: t 8.1e-7 (`t = 8`, n = 2, r = √2), so
   1e-6 holds with little room; proportion 8.1e-9; correlation 1.8e-11.
 - The 120 flagged fixtures are all `ttest.tstat`: R is off by 3.6e-6 to 0.043, Julia is within
@@ -931,7 +940,7 @@ BayesFactors.jl/
   into the environment's `Project.toml`, which must not be committed. The core
   `test/Project.toml` does not need this: `Pkg.test()` adds the package itself.
 
-Registration list for milestone 8:
+Registration list for milestone 10:
 
 1. Upper-bounded compat for every dependency, weak dependency and extra.
 2. The registry's licence check finds an OSI licence in `LICENSE-MIT` or `LICENSE-APACHE`.

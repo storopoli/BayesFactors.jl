@@ -273,8 +273,9 @@ for (cs in list(c(-2.5, 20, 0), c(-2.5, 20, 15), c(-40, 5000, 0), c(300, 10, 0),
   for (r in c(sqrt(2) / 2, 0.05)) tstat_case(cs[1], cs[2], cs[3], r)
 }
 
-# t-test from data: ttestBF, values through extractBF(bf, logbf = TRUE).
-ttestbf_case <- function(id, x, y = NULL, mu = 0, paired = FALSE, rscale) {
+# t-test from data: ttestBF, values through extractBF(bf, logbf = TRUE). `extra` is a named
+# list of formatted TOML values written before the others.
+ttestbf_case <- function(id, x, y = NULL, mu = 0, paired = FALSE, rscale, extra = list()) {
   res <- capture(if (is.null(y)) {
     ttestBF(x = x, mu = mu, rscale = rscale)
   } else {
@@ -289,7 +290,7 @@ ttestbf_case <- function(id, x, y = NULL, mu = 0, paired = FALSE, rscale) {
   if (is.null(y)) inputs$mu <- fmt(mu)
   inputs$rscale <- fmt(r)
   if (is.character(rscale)) inputs$rscale_name <- quote_str(rscale)
-  record("ttest", id, inputs, res, v$logbf, v$error, v$method)
+  record("ttest", id, c(extra, inputs), res, v$logbf, v$error, v$method)
 }
 for (s in list("medium", "wide", "ultrawide", 0.3)) {
   sname <- if (is.character(s)) s else sprintf("%.4g", s)
@@ -348,6 +349,82 @@ for (s in list("medium", "wide", "ultrawide", 0.2)) {
       record("correlation", id, inputs, res, v$logbf, v$error, v$method)
     }
   }
+}
+
+# ---------------------------------------------------------------------------------------
+# Textbook data sets: data from R's datasets package, with the calls of the BayesFactor
+# manual and vignette where they have one. Each fixture names its data set in `dataset`
+# and the R call in `call`, and records the data. They come after the correlation table,
+# so each table gains entries at its end.
+
+textbook <- function(dataset, call) list(dataset = quote_str(dataset), call = quote_str(call))
+
+# sleep: extra hours of sleep for ten patients under two drugs (group), paired by ID. The
+# paired test is the example in ?ttestBF; the vignette runs the same test on the
+# differences.
+stopifnot(all(sleep$ID[sleep$group == 1] == 1:10), all(sleep$ID[sleep$group == 2] == 1:10))
+sleep1 <- sleep$extra[sleep$group == 1]
+sleep2 <- sleep$extra[sleep$group == 2]
+# ToothGrowth: tooth length (len) by supplement type (supp, OJ or VC), 30 animals each.
+# For this and chickwts, ttestBF's formula interface (len ~ supp) gave the same value as
+# the two vectors in R 4.5.3 with BayesFactor 0.9.12-4.8.
+tooth_oj <- ToothGrowth$len[ToothGrowth$supp == "OJ"]
+tooth_vc <- ToothGrowth$len[ToothGrowth$supp == "VC"]
+# chickwts: the vignette's two-sample example, weight for the feeds horsebean and linseed.
+chick_hb <- chickwts$weight[chickwts$feed == "horsebean"]
+chick_ls <- chickwts$weight[chickwts$feed == "linseed"]
+for (s in c("medium", "wide", "ultrawide")) {
+  ttestbf_case(sprintf("textbook sleep paired rscale=%s", s), sleep1, sleep2, paired = TRUE,
+               rscale = s,
+               extra = textbook("datasets::sleep",
+                                sprintf("ttestBF(x = sleep$extra[sleep$group == 1], y = sleep$extra[sleep$group == 2], paired = TRUE, rscale = \"%s\")", s)))
+  ttestbf_case(sprintf("textbook sleep two-sample rscale=%s", s), sleep1, sleep2, rscale = s,
+               extra = textbook("datasets::sleep",
+                                sprintf("ttestBF(x = sleep$extra[sleep$group == 1], y = sleep$extra[sleep$group == 2], rscale = \"%s\")", s)))
+  ttestbf_case(sprintf("textbook sleep differences rscale=%s", s), sleep1 - sleep2, rscale = s,
+               extra = textbook("datasets::sleep",
+                                sprintf("ttestBF(x = sleep$extra[sleep$group == 1] - sleep$extra[sleep$group == 2], rscale = \"%s\")", s)))
+  ttestbf_case(sprintf("textbook ToothGrowth len by supp rscale=%s", s), tooth_oj, tooth_vc,
+               rscale = s,
+               extra = textbook("datasets::ToothGrowth",
+                                sprintf("ttestBF(x = ToothGrowth$len[ToothGrowth$supp == \"OJ\"], y = ToothGrowth$len[ToothGrowth$supp == \"VC\"], rscale = \"%s\")", s)))
+  ttestbf_case(sprintf("textbook chickwts horsebean linseed rscale=%s", s), chick_hb, chick_ls,
+               rscale = s,
+               extra = textbook("datasets::chickwts",
+                                sprintf("ttestBF(x = chickwts$weight[chickwts$feed == \"horsebean\"], y = chickwts$weight[chickwts$feed == \"linseed\"], rscale = \"%s\")", s)))
+}
+
+# Proportions, at R's default scale "medium" (1/2): the example in ?proportionBF, and the
+# vignette's Mendel example, 682 of 925 peas against p = 3/4.
+for (cs in list(list(id = "textbook proportionBF example y=15 n=25 p0=0.5", y = 15, n = 25,
+                     p0 = 0.5, dataset = "BayesFactor manual, ?proportionBF",
+                     call = "proportionBF(y = 15, N = 25, p = .5)"),
+                list(id = "textbook Mendel peas y=682 n=925 p0=0.75", y = 682, n = 925,
+                     p0 = 0.75, dataset = "BayesFactor vignette, Mendel's peas",
+                     call = "proportionBF(682, 682 + 243, p = 3/4)"))) {
+  res <- capture(proportionBF(y = cs$y, N = cs$n, p = cs$p0))
+  v <- from_bf(res)
+  inputs <- c(textbook(cs$dataset, cs$call),
+              list(y = fmt_int(cs$y), n = fmt_int(cs$n), p0 = fmt(cs$p0), rscale = fmt(1 / 2),
+                   rscale_name = quote_str("medium")))
+  record("proportion", cs$id, inputs, res, v$logbf, v$error, v$method)
+}
+
+# Correlations, at R's default scale "medium" (1/3): the example in ?correlationBF (iris)
+# and mtcars mpg with weight.
+for (cs in list(list(id = "textbook iris Sepal.Length Sepal.Width", dataset = "datasets::iris",
+                     x = iris$Sepal.Width, y = iris$Sepal.Length,
+                     call = "correlationBF(y = iris$Sepal.Length, x = iris$Sepal.Width)"),
+                list(id = "textbook mtcars mpg wt", dataset = "datasets::mtcars",
+                     x = mtcars$wt, y = mtcars$mpg,
+                     call = "correlationBF(y = mtcars$mpg, x = mtcars$wt)"))) {
+  res <- capture(correlationBF(y = cs$y, x = cs$x))
+  v <- from_bf(res)
+  inputs <- c(textbook(cs$dataset, cs$call),
+              list(n = fmt_int(length(cs$x)), r = fmt(cor(cs$x, cs$y)), rscale = fmt(1 / 3),
+                   rscale_name = quote_str("medium"), x = fmt_array(cs$x),
+                   y = fmt_array(cs$y)))
+  record("correlation", cs$id, inputs, res, v$logbf, v$error, v$method)
 }
 
 # ---------------------------------------------------------------------------------------
