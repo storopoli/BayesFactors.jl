@@ -273,6 +273,48 @@ const TDATA = [
         end
     end
 
+    @testset "Textbook data sets" begin
+        # Data sets from R's datasets package and the examples of the BayesFactor manual
+        # and vignette, with the data recorded in the fixture file. They are also among the
+        # fixtures above; here each goes through the data-level call explicitly.
+        textbook(table) = [f for f in FIXTURES[table] if haskey(f, "dataset")]
+        tt, pr, co = textbook("ttest"), textbook("proportion"), textbook("correlation")
+        @test (length(tt), length(pr), length(co)) == (15, 2, 2)
+        @test all(f -> f["status"] == "ok" && !get(f, "flagged", false), [tt; pr; co])
+        @test Set(f["dataset"] for f in [tt; co]) == Set([
+            "datasets::sleep",
+            "datasets::ToothGrowth",
+            "datasets::chickwts",
+            "datasets::iris",
+            "datasets::mtcars",
+        ])
+        function textbook_bf(f)
+            if haskey(f, "kind")
+                r = f["rscale"]
+                f["kind"] == "paired" &&
+                    return ttestbf(f["x"], f["y"]; paired=true, rscale=r)
+                f["kind"] == "two-sample" && return ttestbf(f["x"], f["y"]; rscale=r)
+                return ttestbf(f["x"]; μ0=f["mu"], rscale=r)
+            elseif haskey(f, "p0")
+                return proportionbf(f["y"], f["n"]; p0=f["p0"], rscale=f["rscale"])
+            end
+            return correlationbf(f["x"], f["y"]; rscale=f["rscale"])
+        end
+        for f in [tt; pr; co]
+            l = logbf(textbook_bf(f))
+            ok = abs(l - f["logbf"]) <= 1e-6
+            ok || @info "textbook fixture disagrees with R" f["id"] l f["logbf"]
+            @test ok
+        end
+        # The example in R's ?ttestBF: the paired test on sleep, BF 17.26 at the default
+        # scale, the same as the one-sample test on the differences.
+        byid = Dict(f["id"] => f for f in tt)
+        paired = logbf(textbook_bf(byid["textbook sleep paired rscale=medium"]))
+        diffs = logbf(textbook_bf(byid["textbook sleep differences rscale=medium"]))
+        @test round(exp(paired); sigdigits=4) == 17.26
+        @test paired ≈ diffs atol = 1e-12
+    end
+
     @testset "Flagged fixtures" begin
         # R is wrong here: Julia agrees with the BigFloat reference recorded with the flag,
         # and R does not.
