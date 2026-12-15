@@ -87,6 +87,7 @@ end
                    logdensities = nothing, warn = true, overlap_limit = 0.01,
                    weight_share_limit = 0.2, chain_discrepancy_limit = 4.0,
                    rhat_limit = 1.05, nse_limit = 0.1) -> BridgeEstimate
+    bridgesampling([rng,] model::DynamicPPL.Model, chain; kwargs...) -> BridgeEstimate
 
 Estimate the log marginal likelihood log p(y) by bridge sampling with a normal proposal
 (Meng and Wong 1996; Gronau et al. 2017), with the numerical standard error of
@@ -154,6 +155,30 @@ Non-finite draws, a constant parameter, `NaN` or `+Inf` from `ℓ` anywhere, and
 posterior draw are errors. `-Inf` at a proposal draw is valid and contributes nothing. If
 it occurs at every proposal draw, the estimate fails: `logevidence` and `nse` are `NaN` and
 `failure` says why.
+
+# Turing models
+
+With Turing loaded, `bridgesampling([rng,] model, chain; kwargs...)` takes a model and the
+chain that `sample` returned for it, and passes the keywords on. The chain must be of the
+type Turing returns by default, a FlexiChains `VNChain`. Each draw is moved to the
+unconstrained scale of DynamicPPL's `LogDensityFunction`, log-Jacobian included. Draws are
+read by position, so a thinned or relabelled chain works.
+
+The model must be the one that was sampled, with the same data. Conditioned variables and
+data arguments are observations; fixed variables (`fix`) are constants with no prior term;
+`:=` quantities are not parameters. An `ArgumentError` is thrown when:
+
+- the model has a discrete latent variable, or is marked with `setthreadsafe`;
+- a variable of the model has no value in the chain, the chain has a variable that the
+  model does not, or the chain stores `missing` for a parameter;
+- the log joint recomputed from the model differs from the `logjoint` stored in the chain,
+  relative tolerance `1e-8`, at any draw;
+- the model's variables at some draw, or at some proposal draw, differ from those at the
+  first draw;
+- the log density does not reproduce the recorded values at ten draws spread over the
+  chain, as for a model that calls `rand` outside a tilde statement.
+
+Any other chain type is an `ArgumentError` as well.
 """
 function bridgesampling(ℓ, draws::AbstractArray{<:Real}; kwargs...)
     return bridgesampling(Random.default_rng(), ℓ, draws; kwargs...)
