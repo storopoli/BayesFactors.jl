@@ -100,10 +100,21 @@ end
         bf = BayesFactor(1.2345678912; abserr=1.2e-9, label="JZS t-test, r = 0.7071")
         s = sprint(show, MIME("text/plain"), bf)
         @test startswith(s, "BayesFactor: alternative over null (JZS t-test, r = 0.7071)")
-        @test occursin("log BF: 1.2345678912\n", s)
+        @test occursin("log BF: 1.23457\n", s)
         @test occursin("deterministic error: 1.2e-9 (log scale)", s)
         @test !occursin("numerical error", s) && !occursin("NSE", s)
         @test occursin("abserr = 1.2e-9", sprint(show, bf))
+        # At most 6 significant digits however small the error, at least 2 decimals for a
+        # long integer part, and fewer digits when the error is larger.
+        logbf_line(l, err) = match(
+            r"log BF: (\S+)\n",
+            sprint(show, MIME("text/plain"), BayesFactor(l; abserr=err)),
+        )[1]
+        @test logbf_line(-0.46380871340409, 1e-14) == "-0.463809"
+        @test logbf_line(0.0012345678912, 1e-15) == "0.00123457"
+        @test logbf_line(123456.78912, 1e-10) == "123456.79"
+        @test logbf_line(1.2345678912, 1e-3) == "1.2346"
+        @test logbf(BayesFactor(-0.46380871340409; abserr=1e-14)) == -0.46380871340409
         bf = BayesFactor(1.0; nse=0.01, abserr=1e-6)
         s = sprint(show, MIME("text/plain"), bf)
         @test occursin("± 0.01 (NSE)", s) && occursin("deterministic error: 1.0e-6", s)

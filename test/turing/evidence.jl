@@ -116,7 +116,8 @@ end
     end
 end
 
-# The end-to-end example in PLAN.md section 2, as written.
+# The end-to-end example in PLAN.md section 2, as written. The Turing models page of the
+# manual (docs/src/turing.md) shows this code and its output: keep the two identical.
 @model function null(y)
     σ ~ Exponential(1)
     for i in eachindex(y)
@@ -153,4 +154,11 @@ end
     @test p[:alt] + p[:null] ≈ 1
     @test p[:alt] ≈ 1 / (1 + exp(-logbf(bf)))
     @test all(<(0.01), values(p.nse))
+
+    # Savage-Dickey on the same chain estimates the same Bayes factor: the null model is
+    # the alternative with μ fixed at 0, and σ has the same prior in both.
+    sd = savagedickey(Array(chain1[@varname(μ)]), Normal(0, 1), 0.0)
+    @test isempty(sd.flags)
+    @test nse(sd) < 0.1
+    @test abs(logbf(sd) - logbf(bf)) <= 5 * hypot(nse(sd), nse(bf))
 end
