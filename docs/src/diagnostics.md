@@ -5,7 +5,7 @@ that fails adds a symbol to the result's `flags` field and, with `warn = true` (
 default), prints a warning. The values behind the checks are fields of the result, so they
 can be inspected whether or not a flag fired. The thresholds are heuristics, set against
 deliberately broken targets in the package's test suite, and each can be changed with a
-keyword.
+keyword, to a finite value ≥ 0.
 
 A flag means that the estimate or its NSE should not be trusted as it is. No flag does not
 mean that the estimate is right: the last section lists what the checks cannot see.
@@ -19,18 +19,20 @@ mean that the estimate is right: the last section lists what the checks cannot s
 | `:proposal` | `proposal.covariance` | the fitted proposal used the ridge or the diagonal fallback | `condlimit = 1e12` |
 | `:overlap` | `overlap` | the estimated overlap of posterior and proposal is below the limit | `overlap_limit = 0.01` |
 | `:weight_share` | `max_weight_share` | one term carries more than this share of either sum of the estimator | `weight_share_limit = 0.2` |
-| `:chain_discrepancy` | `chain_discrepancy` | some chain's own estimate differs from the pooled one by more than this many of its NSEs | `chain_discrepancy_limit = 4.0` |
-| `:rhat` | `rhat_max` | the largest rank-normalised split R-hat over parameters exceeds the limit | `rhat_limit = 1.05` |
+| `:chain_discrepancy` | `chain_discrepancy` | some chain's own estimate differs from the pooled one by more than this many of its NSEs, or some chain's estimate or NSE is not finite | `chain_discrepancy_limit = 4.0` |
+| `:rhat` | `rhat_max` | the largest rank-normalised split R-hat over parameters exceeds the limit, or R-hat is `NaN` for some parameter | `rhat_limit = 1.05` |
 | `:integer` | `integer_params` | some parameter takes only integer values | |
 | `:nse` | `nse` | the NSE exceeds the limit | `nse_limit = 0.1` |
 
 A failed estimate has only the `:failed` flag. The others are checked in the order of the
 table.
 
-`:failed` means that the log density was `-Inf` at every proposal draw, or that the
-iteration produced a value that is not finite; `failure` says which. The first happens
-with a fixed proposal outside the support, or with a posterior squeezed against a bound on
-an untransformed scale.
+`:failed` means that the log density was `-Inf` at every proposal draw, that the iteration
+produced a value that is not finite, or that the NSE is not finite; `failure` says which.
+The first happens with a fixed proposal outside the support, or with a posterior squeezed
+against a bound on an untransformed scale. The last happens when the Monte Carlo standard
+error of the bridge terms at the posterior draws cannot be computed, for example when all
+of them are equal but one.
 
 `:convergence` points to a numerical problem. In exact arithmetic the iteration converges
 from any starting point (see [Method](method.md)), and the bisection fallback locates the
@@ -59,12 +61,17 @@ error. The causes and remedies are those of poor overlap.
 `:chain_discrepancy` reruns the estimator once per chain, with that chain's posterior draws
 and all the proposal draws, and compares each estimate with the pooled one in units of the
 chain's own NSE. It fires when the chains disagree about the evidence, typically because
-they sit in different modes with different posterior mass. It needs at least two chains.
-Run more chains for longer, and check the sampler.
+they sit in different modes with different posterior mass. It also fires when some chain's
+own estimate or NSE cannot be computed; `chain_discrepancy` is then `NaN`. It needs at
+least two chains: with one, `chain_discrepancy` is `NaN` and the flag stays quiet. Run more
+chains for longer, and check the sampler.
 
 `:rhat` is the rank-normalised split R-hat of each parameter, computed from all the draws,
 fitting half included. A value above 1.05 says that the chains disagree with each other,
 so the draws are unlikely to represent the posterior. Sample longer, or reparametrise.
+R-hat is `NaN` for a parameter whose draws give it nothing to compare, such as one that
+alternates between two values on either side of its median. That fires the flag too, and
+`rhat_max` is then the largest R-hat over the other parameters.
 
 `:integer` fires for a parameter whose draws are all integers. Bridge sampling needs
 continuous parameters. A discrete parameter must be summed out of the model or
@@ -133,15 +140,16 @@ e.flags, e.chain_discrepancy
 
 | Flag | Fires when | Default |
 |:-----|:-----------|:--------|
-| `:failed` | no posterior draw, or no prior draw, lies within 4 bandwidths of ``\theta_0`` on the unconstrained scale; `logbf` and `nse` are `NaN` | |
+| `:failed` | no posterior draw, or no prior draw, lies within 4 bandwidths of ``\theta_0`` on the unconstrained scale, or the NSE of a density estimate cannot be computed; `logbf` and `nse` are `NaN` | |
 | `:nse` | the NSE of the log Bayes factor exceeds the limit | `nse_limit = 0.1` |
 | `:kish` | fewer than this many effective posterior draws under the kernel | `kish_limit = 30` |
-| `:smoothing` | the posterior log density estimate changes by more than this many NSEs, and by more than 0.05, between bandwidths ``h/2`` and ``2h`` | `smoothing_limit = 8` |
+| `:smoothing` | the posterior log density estimate at bandwidth ``h/2`` minus that at ``2h`` exceeds this many NSEs, and 0.05, in absolute value | `smoothing_limit = 8` |
 | `:prior_kish`, `:prior_smoothing` | the same for the prior draws, when the prior is given by draws | as above |
 
 `:failed` means that the draws say nothing about the density at ``\theta_0``. For the
 posterior draws, the Bayes factor for the alternative is then very large, and the draws
-cannot estimate it; bridge sample the two models instead.
+cannot estimate it; bridge sample the two models instead. It also means that the NSE of a
+density estimate could not be computed, as when all draws but one are equal.
 
 `:kish` uses the Kish effective number of draws under the kernel, ``(\sum_i k_i)^2 /
 \sum_i k_i^2`` with ``k_i`` the kernel weights. Below about 30 the NSE understates the
@@ -177,10 +185,11 @@ density at the proposal draws. Every check works on those, so it cannot detect:
   which are densities of different things and cannot be compared.
 
 The Savage-Dickey ratio cannot check its own validity: that ``M_0`` is the restriction of
-``M_1``, and that the prior of the other parameters under ``M_0`` is their conditional prior
-under ``M_1``. If either fails, the estimate is not the Bayes factor, and nothing in the
-result says so. For a heavy-tailed prior given by draws, the smoothing bias at a sharp peak
-can exceed the NSE without `:prior_smoothing` firing.
+``M_1``, that the prior of the other parameters under ``M_0`` is their conditional prior
+under ``M_1``, and that both densities of ``\theta`` are continuous at ``\theta_0``. If any
+of them fails, the estimate is not the Bayes factor, and nothing in the result says so. For
+a heavy-tailed prior given by draws, the smoothing bias at a sharp peak can exceed the NSE
+without `:prior_smoothing` firing.
 
 Neither method can say whether the prior is a sensible one. The Bayes factor depends on
 it, often strongly; see [Comparing models](comparison.md).
