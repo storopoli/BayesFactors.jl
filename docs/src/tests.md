@@ -30,7 +30,7 @@ julia> ttestbf(d)
 BayesFactor: alternative over null (JZS t-test, one-sample, rscale = 0.7071)
   log BF: 1.66947
   BF:     5.30935
-  deterministic error: 1.0e-12 (log scale)
+  deterministic error: 1.4e-13 (log scale)
 ```
 
 The data are 5.3 times as probable under the alternative as under the null. The three
@@ -62,7 +62,7 @@ julia> ttestbf(a, b; rscale = 1)
 BayesFactor: alternative over null (JZS t-test, two-sample, rscale = 1.0)
   log BF: 2.56189
   BF:     12.9604
-  deterministic error: 1.1e-12 (log scale)
+  deterministic error: 1.7e-13 (log scale)
 ```
 
 The `sleep` data in R's datasets package give the extra hours of sleep of ten patients
@@ -77,7 +77,7 @@ julia> ttestbf(x, y; paired = true)
 BayesFactor: alternative over null (JZS t-test, paired, rscale = 0.7071)
   log BF: 2.84833
   BF:     17.2589
-  deterministic error: 1.1e-12 (log scale)
+  deterministic error: 1.7e-13 (log scale)
 ```
 
 R's `ttestBF(x = sleep$extra[sleep$group == 1], y = sleep$extra[sleep$group == 2],
@@ -95,7 +95,7 @@ julia> proportionbf(31, 50)
 BayesFactor: alternative over null (proportion test, rscale = 0.5, p0 = 0.5)
   log BF: 0.179217
   BF:     1.19628
-  deterministic error: 3.2e-13 (log scale)
+  deterministic error: 1.4e-13 (log scale)
 ```
 
 31 successes in 50 trials hardly distinguish the two hypotheses: the Bayes factor is 1.2.
@@ -115,7 +115,7 @@ julia> correlationbf(; r = 0.45, n = 25)
 BayesFactor: alternative over null (correlation test, rscale = 0.3333)
   log BF: 1.25313
   BF:     3.50129
-  deterministic error: 8.0e-13 (log scale)
+  deterministic error: 6.3e-14 (log scale)
 ```
 
 ## Default scales

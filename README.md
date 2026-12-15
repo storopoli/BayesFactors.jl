@@ -106,19 +106,19 @@ julia> ttestbf(y)
 BayesFactor: alternative over null (JZS t-test, one-sample, rscale = 0.7071)
   log BF: -0.463809
   BF:     0.628884
-  deterministic error: 4.4e-13 (log scale)
+  deterministic error: 1.0e-13 (log scale)
 
 julia> proportionbf(62, 100)
 BayesFactor: alternative over null (proportion test, rscale = 0.5, p0 = 0.5)
   log BF: 1.3053
   BF:     3.68878
-  deterministic error: 7.5e-13 (log scale)
+  deterministic error: 2.0e-13 (log scale)
 
 julia> correlationbf(; r = 0.35, n = 50)
 BayesFactor: alternative over null (correlation test, rscale = 0.3333)
   log BF: 1.654
   BF:     5.22783
-  deterministic error: 3.6e-13 (log scale)
+  deterministic error: 8.9e-14 (log scale)
 ```
 
 These results have no Monte Carlo error, because each is a one-dimensional integral computed by quadrature. `ttestbf` and `correlationbf` also accept summary statistics in place of the data.
