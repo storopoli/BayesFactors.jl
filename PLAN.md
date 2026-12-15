@@ -16,7 +16,7 @@ One pull request each, in this order.
 - [x] 2. Spike: chain to unconstrained draws to evidence on three conjugate Turing models (section 4)
 - [x] 3. Evidence layer: proposal, iteration, NSE, diagnostics (section 3)
 - [ ] 4. Turing extension and extraction suite (section 4)
-- [ ] 5. Comparison layer: `bayesfactor`, `posterior_probabilities`, Savage-Dickey (sections 2, 5)
+- [x] 5. Comparison layer: `bayesfactor`, `posterior_probabilities`, Savage-Dickey (sections 2, 5)
 - [ ] 6. Default tests: t, proportion, correlation, with R fixtures (section 6)
 - [ ] 7. Docs and README usage
 - [ ] 8. Release: delete this file, check the registration list in section 8
@@ -46,7 +46,9 @@ code first uses it. Milestone 3 added `LinearAlgebra`, `Random`, `Statistics` (c
 LogDensityProblems, LogExpFunctions and MCMCDiagnosticTools. With those bounds, Julia 1.10.14
 and 1.13.5 both resolve LogDensityProblems 2.2.1, LogExpFunctions 1.0.6 and
 MCMCDiagnosticTools 0.3.20, and the core tests also pass on 1.10.14 with
-MCMCDiagnosticTools 0.3.15 **[O]**. Test-only: StableRNGs `1`, Distributions `0.25`
+MCMCDiagnosticTools 0.3.15 **[O]**. Milestone 5 added Distributions (`UnivariateDistribution`,
+`logpdf` and `extrema` for the Savage-Dickey prior); QuadGK, SpecialFunctions and
+HypergeometricFunctions wait for milestone 6. Test-only: StableRNGs `1`, Distributions `0.25`
 (posterior sampling and reference densities), SpecialFunctions `2` (log-gamma in reference
 values).
 
@@ -131,28 +133,53 @@ NSE's second significant digit.
 ### Comparison
 
 ```julia
-bayesfactor(e1, e2) -> BayesFactor          # logbf(bf), nse(bf), inv(bf)
+bayesfactor(e1, e2; models = ("first", "second")) -> BayesFactor   # logbf, nse, inv
 posterior_probabilities(es::NamedTuple; prior = nothing) -> ModelProbabilities
 savagedickey(draws, prior::UnivariateDistribution, θ0;
-             support = extrema(prior), bandwidth = :silverman) -> BayesFactor
-savagedickey(draws, prior_draws::AbstractVector, θ0; support, bandwidth)
+             support = extrema(prior), bandwidth = :silverman, warn = true,
+             nse_limit = 0.1, kish_limit = 30, smoothing_limit = 8) -> SavageDickeyEstimate
+savagedickey(draws, prior_draws, θ0; support, bandwidth = :silverman,
+             prior_bandwidth = :silverman, kwargs...) -> SavageDickeyEstimate
 ```
 
 Both propagation formulas assume independent evidence estimates, which holds when each comes
 from its own chains and its own proposal draws. The docstrings say so.
 
-- Bayes factor: `log BF₁₂ = ℓ̂₁ − ℓ̂₂` with `nse = √(nse₁² + nse₂²)`. `show` prints the log
-  Bayes factor ± NSE and the Bayes factor with the interval `exp(log BF ± 1.96·nse)`,
-  labelled as numerical error. Beyond the `Float64` range it prints a power of ten.
-- Model probabilities: `pₖ = softmax(ℓ̂ₖ + log πₖ)` with the first-order delta method,
-  `Var(pₖ) = pₖ² [(1 − pₖ)² nseₖ² + Σ_{j≠k} pⱼ² nseⱼ²]`. A warning fires when any NSE exceeds
-  0.5.
+- Types: `AbstractBayesFactor` with `logbf`, `nse`, `inv` and the fields `models` (the two
+  names, numerator first) and `label` (what was computed; may be empty). `BayesFactor` holds
+  `logbf`, `nse`, `abserr`, `models`, `label`. `SavageDickeyEstimate` (section 5) is the
+  other subtype, so the diagnostics stay on the result and `inv` keeps them. This mirrors
+  `AbstractEvidence`, `LogEvidence` and `BridgeEstimate`.
+- Bayes factor: `log BF₁₂ = ℓ̂₁ − ℓ̂₂` with `nse = √(nse₁² + nse₂²)`. A failed estimate
+  (`NaN`) is an `ArgumentError` that carries the `failure` of a `BridgeEstimate`; so is an
+  NSE that is `NaN` and a log evidence of `+Inf`. `−Inf` is allowed (log BF `±Inf`), but
+  both `−Inf` is an error.
+- `show` prints the log Bayes factor ± NSE (rounded as for the log evidence) and the Bayes
+  factor with the interval `exp(log BF ± 1.96·nse)`, labelled `95% numerical error`, to
+  enough digits to show the error. Beyond `|log BF| = 700` it prints a power of ten,
+  mantissa and exponent from `log BF / log 10`, checked against `BigFloat` at ±5000, 800 and
+  −1e5. With `nse = 0` there is no interval; `abserr > 0` adds a `deterministic error` line.
+- Model probabilities: `pₖ = softmax(ℓ̂ₖ + log πₖ)` in log space, so shifts of ±1e5 change
+  nothing. First-order delta method, `Var(pₖ) = pₖ² [(1 − pₖ)² nseₖ² + Σ_{j≠k} pⱼ² nseⱼ²]`:
+  checked by differentiating `softmax` (`∂pₖ/∂xⱼ = pₖ(δₖⱼ − pⱼ)`) and by simulation, where
+  NSEs of 0.05 to 0.15 give the simulated standard deviations to 2%; with one NSE of 0.8 the
+  formula overstates them by 13% **[O]**. `1 − pₖ` is summed from the other probabilities.
+  A warning fires when any NSE exceeds 0.5. `prior`: `nothing` (equal), a named tuple with
+  the same names in any order, or a vector or tuple in model order; positive and finite,
+  normalised to sum to one (so weights are prior odds). Results: `p[:name]` and `p[i]` give
+  a probability; the fields `probabilities`, `nse`, `prior`, `logevidence` and
+  `logevidence_nse` are named tuples, so `p.nse.name` and `p.nse[i]` both work.
 - `BayesFactor` keeps Monte Carlo error in `nse` and quadrature error in `abserr`.
+- For milestone 6: build results with `BayesFactor(logbf; abserr, label)`, which defaults to
+  `nse = 0` and `models = ("alternative", "null")`, with a label such as `"JZS t-test,
+  one-sample, r = 0.7071"`. `logbf` may be `±Inf` but not `NaN`; there is no failure field,
+  so a quadrature that fails must throw. The constructor is documented in the type's
+  docstring but not advertised to users.
 
 ```
 BayesFactor: alt over null
-  log BF: 3.214 ± 0.006 (NSE)
-  BF:     24.9  (24.6 to 25.2)
+  log BF: 3.214 ± 0.0058 (NSE)
+  BF:     24.9 (24.6 to 25.2, 95% numerical error)
 ```
 
 ### Default tests
@@ -440,22 +467,75 @@ evaluation (rejected).
 
 ## 5. Savage-Dickey
 
-`BF₁₀ = p(θ₀ | M₁) / p(θ₀ | y, M₁)`.
+`BF₁₀ = p(θ₀ | M₁) / p(θ₀ | y, M₁)`, returned as a `SavageDickeyEstimate`: `logbf`, `nse`,
+`failure`, `models = ("alternative", "null")`, `label`, `θ0`, `support`, `transform`,
+`logprior`, `logposterior`, `posterior` and `prior` (named tuples with `logdensity`, `nse`,
+`bandwidth`, `sensitivity`, `kish`, `ndraws`, `nchains`; `prior` is `nothing` for an exact
+prior) and `flags`.
 
 - Domain: a continuous prior and a null value strictly inside the support, where the prior
   density is finite and positive. A null on a boundary is an error that points to bridge
-  sampling two models.
-- Prior: a `UnivariateDistribution`, so the prior density is exact. A vector of prior draws
-  is accepted for derived quantities; then both log densities are estimated and their errors
-  combine in quadrature.
+  sampling two models; a null outside the support, a discrete prior, and a prior density of
+  0 or `Inf` at `θ₀` are errors.
+- Support: `extrema(prior)` is a sound default **[O: Distributions 0.25.136]**. It gives
+  closed endpoints, `(−Inf, Inf)`, `(0, Inf)`, `(0, 1)`, `(a, b)`, and for one-sided
+  truncation `(0.5, Inf)` or `(−Inf, 1)`, for `Pareto` `(xₘ, Inf)`, for a mixture the hull of
+  the components. `insupport(d, minimum(d))` is `true` for every one of them, so the check is
+  `lo < θ₀ < hi`, not `insupport`. Interior zero density (a mixture of `Uniform(0, 1)` and
+  `Uniform(2, 3)` at 1.5) and infinite density (a mixture with `Beta(0.5, 0.5)` at 0) occur
+  and are caught by `logpdf`. Draws on the boundary, as from a censored prior, are an error.
+- Prior: a `UnivariateDistribution`, so the prior density is exact. Draws are accepted for
+  derived quantities, as a vector or a `(draws, chains)` matrix, and then `support` is
+  required. Both log densities are estimated, each with its own bandwidth, and their NSEs
+  combine in quadrature, since the two sets of draws are independent.
 - Posterior density at one point: Gaussian kernel on the unconstrained scale (`log(θ − lo)`,
   `log(hi − θ)` or logit for bounded support), times the Jacobian at `θ₀`. Bandwidth
-  `h = 0.9·min(sd, IQR/1.34)·n^(−1/5)`; zero is an error. The kernel sum uses `logsumexp`.
-- NSE: `mcse(k)/mean(k)` with `kᵢ` the kernel values. It covers Monte Carlo error only.
-- Smoothing bias is reported separately: the change in `log f̂` between `h/2` and `2h`, and
-  the Kish effective number of draws under the kernel.
+  `h = 0.9·min(sd, IQR/1.34)·n^(−1/5)`, `n` the number of draws; zero (constant draws, or
+  more than half equal) is an error. A positive number overrides it. The kernel sum uses
+  `logsumexp`. `draws` may be a `(draws, chains)` matrix, and each chain needs 10 draws.
+- NSE: `mcse(k)/mean(k)` with `kᵢ` the kernel values, on the `(draws, chains)` layout. The
+  constants cancel because `mcse` is scale-equivariant: `1/h`, `1/√(2π)`, the factor
+  `exp(−max)` applied to avoid underflow, and the Jacobian, which is evaluated at `θ₀` only.
+  It covers Monte Carlo error only. With iid draws it is close to `1/√kish`. It is calibrated
+  while the Kish number is above about 40 (variance ratio 0.89 to 1.17, mean error within
+  2.2 SE, 400 replications per case), but when a handful of draws dominate it understates
+  the error: at a Kish number near 12 the mean error is −3.5 SE, near 1 to 5 the variance
+  ratio is 2 to 17 for iid draws and up to 10 for AR(1) draws **[O]**.
+- Smoothing bias is reported separately: `sensitivity = log f̂(h/2) − log f̂(2h)` and `kish`,
+  the Kish effective number of draws under the kernel. The bias grows as `h²` for small `h`,
+  so `sensitivity ≈ (1/4 − 4)·bias(h)` and the bias of `log f̂` at `h` is about
+  `−sensitivity/3.75`. Against the exact density of a
+  normal posterior, the estimate is 0.64 to 0.93 of the bias for `h` from 0.2 to 0.4 posterior
+  standard deviations; at `h = 0.8` it is only 0.3 two standard deviations out **[O]**. One
+  realisation of `sensitivity` is noisy, with standard deviation about 1.3 to 1.6 NSE.
+- Failure: no draw within 4 bandwidths of `θ₀` on the unconstrained scale. The kernel sum is
+  then the kernel's own tail, so `logbf` and `nse` are `NaN` with the distance in `failure`.
 - Validity, in the docstring: the same likelihood under the restriction; the nuisance prior
   under M₁ given `θ₀` equal to the prior under M₀; densities finite and positive at `θ₀`.
+
+Flags, each with a warning when `warn = true` **[O]**, from 200 replications per case:
+
+| Flag | Fires when | Default |
+|------|------------|---------|
+| `:nse` | NSE above `nse_limit` | 0.1, as for bridge sampling |
+| `:kish`, `:prior_kish` | Kish number below `kish_limit`, where the NSE stops being calibrated | 30 |
+| `:smoothing`, `:prior_smoothing` | `\|sensitivity\|` above `smoothing_limit` × that density's NSE and above 0.05: a bias of more than about twice the NSE | 8 |
+| `:failed` | no draw within 4 bandwidths | |
+
+- Healthy cases (normal at 0 to 2.5 SD from the mean with 4 × 250 and 4 × 1000 iid or AR(1)
+  draws; Beta on the logit scale; Gamma on the log scale, also near 0): the 99th percentile
+  of `|sensitivity|/NSE` is at most 5.2 and `:smoothing` never fired in 2400 runs. A bandwidth
+  of one posterior SD, and two modes of SD 0.3 at ±2 (null at a peak or between them), give
+  medians of 22 to 111 and fire in every run.
+- Prior draws and the rule-of-thumb bandwidth: the rule scales with each sample's own spread,
+  so a prior much wider than the posterior is no problem. Shape is: at the centre of a
+  Cauchy(0, 0.7) prior with 20000 draws the IQR-based bandwidth (0.13) is about twice too
+  wide for the peak, and the bias of the log prior density is −0.031 against an NSE of 0.014
+  (the NSE itself is calibrated), while `:prior_smoothing` fires on only 19% of the sets of
+  draws (30% with 100000 draws). Half the bandwidth gives bias −0.008 and NSE 0.021. The
+  default is kept, since a lower threshold would fire on healthy targets; the docstring
+  recommends the exact prior or half the bandwidth for heavy-tailed priors, and a test
+  documents the bias.
 
 ## 6. Default tests
 
@@ -538,7 +618,31 @@ Tolerances:
 
   The same on 1000 other seeds, first halves: iid 0.89 and 0.74, AR(1) 1.06 and −0.29, so
   the −2.23 is chance, not bias.
-- Savage-Dickey: Monte Carlo error and smoothing bias are tested separately.
+- Bayes factor NSE: 200 replications of two independent bridge estimates (the two-parameter
+  skew target above and a two-parameter t₅, iid 4 × 500 draws each): variance ratio 1.02,
+  mean error −0.54 SE, RMS NSE 0.025 **[O]**.
+- Savage-Dickey: Monte Carlo error and smoothing bias are tested separately. The NSE is
+  calibrated against the expected kernel estimate at each replication's own bandwidth (for a
+  normal posterior the `N(m, s² + h²)` density, for the Beta case quadrature on the logit
+  scale), which removes the bias, over 200 replications **[O]**:
+
+  | Posterior, draws | Variance ratio | Mean error / SE | RMS NSE |
+  |------------------|----------------|-----------------|---------|
+  | normal, iid 4 × 500 | 0.91 | 2.79 | 0.040 |
+  | normal, AR(1) ϕ = 0.9, 4 × 1000 | 1.15 | −0.19 | 0.058 |
+  | Beta(9, 16), logit scale, iid 4 × 500 | 0.88 | −0.58 | 0.042 |
+
+  On 1000 other seeds the first row gives 1.03 and −0.85, so the 2.79 is chance. The bias
+  tests use 500000 draws and fixed bandwidths against the exact smoothed density, a tail null
+  and a small sample (mean `|sensitivity|` 0.056 at the centre with 4 × 1000 draws, 0.24 at
+  2.5 SD, 0.18 with 4 × 50 draws), and the Cauchy prior above. Exact posterior densities:
+  normal mean (unbounded), Beta-binomial (logit), Gamma-Poisson (log, and negated for an
+  upper bound).
+- Three routes to one Bayes factor: normal data with unknown mean and variance, M₁ with
+  `μ | σ² ~ N(0, σ²)` and `σ² ~ InvGamma(2, 2)`, M₀ with `μ = 0` and `σ² ~ InvGamma(2.5, 2)`,
+  the conditional prior, so that Savage-Dickey is exact. Closed form 0.3829; `bayesfactor` of
+  two bridge estimates 0.3712 ± 0.0049; Savage-Dickey on the μ draws with the marginal t
+  prior 0.309 ± 0.076 **[O]**.
 - Fixtures: `|log BF − R| ≤ 1e-6`. A fixture that fails is compared with a `BigFloat`
   reference; if Julia matches that and R does not, the fixture is flagged in the file with
   the reason and excluded. R's `error` and `method` are stored as metadata only.

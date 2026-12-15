@@ -16,3 +16,16 @@ bridgesampling
 BridgeEstimate
 NormalProposal
 ```
+
+## Comparison
+
+```@docs
+bayesfactor
+posterior_probabilities
+savagedickey
+AbstractBayesFactor
+BayesFactor
+SavageDickeyEstimate
+ModelProbabilities
+logbf
+```
