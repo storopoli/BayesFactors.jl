@@ -94,11 +94,12 @@ Estimate the log marginal likelihood log p(y) by bridge sampling with a normal p
 Frühwirth-Schnatter (2004).
 
 `ℓ` implements the LogDensityProblems interface (`capabilities`, `dimension` and
-`logdensity`). `logdensity(ℓ, θ)` must be the unnormalised log posterior on the
-unconstrained scale: `log p(y | θ) + log p(θ)` plus the log-Jacobian of the transform, with
-every normalising constant of the prior and the likelihood included. The LogDensityProblems
-interface allows a log density to be off by a constant; here that constant ends up in the
-log evidence.
+`logdensity`). `logdensity(ℓ, θ)` must be the unnormalised log posterior on the scale of
+the draws, normally the unconstrained scale: `log p(y | θ) + log p(θ)` plus the
+log-Jacobian of the transform, with every normalising constant of the prior and the
+likelihood included. The LogDensityProblems interface allows a log density to be off by a
+constant; here that constant ends up in the log evidence. On a bounded scale, `ℓ` must
+return `-Inf` outside the support; the estimate is valid but less precise.
 
 `draws` is an array of size `(draws, chains, parameters)`, or a matrix of size
 `(draws, parameters)` for one chain. They must be stationary, equally weighted draws from
@@ -128,19 +129,22 @@ estimator, so at least 19 draws with `split = true`.
 
 # Diagnostics
 
-Each diagnostic has a field in the result and, except the first two, a threshold keyword.
-The thresholds are heuristics, set against deliberately broken targets in the test suite.
+Each diagnostic has a field in the result, a flag in `flags` and, except the first two
+and `:integer`, a threshold keyword. The thresholds are heuristics, set against
+deliberately broken targets in the test suite.
 
-| Field | Fires when |
-|:------|:-----------|
-| `converged` | the iteration did not meet `tol`, even after the bisection fallback |
-| `proposal.covariance` | the proposal used the ridge or diagonal fallback |
-| `overlap` | below `overlap_limit`; it estimates ∫ 2pg / (p + g), which is at most 1 |
-| `max_weight_share` | one term carries more than `weight_share_limit` of either sum |
-| `chain_discrepancy` | some chain's estimate differs from the pooled one by more than `chain_discrepancy_limit` of its own NSE |
-| `rhat_max` | the largest rank-normalised split R-hat over parameters, from all draws, exceeds `rhat_limit` |
-| `integer_params` | a parameter takes only integer values |
-| `nse` | above `nse_limit` |
+| Flag | Field | Fires when |
+|:-----|:------|:-----------|
+| `:convergence` | `converged` | the iteration did not meet `tol`, even after the bisection fallback |
+| `:proposal` | `proposal.covariance` | the proposal used the ridge or diagonal fallback |
+| `:overlap` | `overlap` | below `overlap_limit`; it estimates ∫ 2pg / (p + g), which is at most 1 |
+| `:weight_share` | `max_weight_share` | one term carries more than `weight_share_limit` of either sum |
+| `:chain_discrepancy` | `chain_discrepancy` | some chain's estimate differs from the pooled one by more than `chain_discrepancy_limit` of its own NSE |
+| `:rhat` | `rhat_max` | the largest rank-normalised split R-hat over parameters, from all draws, exceeds `rhat_limit` |
+| `:integer` | `integer_params` | a parameter takes only integer values |
+| `:nse` | `nse` | above `nse_limit` |
+
+A failed estimate has the single flag `:failed`.
 
 The per-chain estimates in `chain_logevidence` use one chain's posterior draws and all the
 proposal draws. They need at least two chains.
