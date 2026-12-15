@@ -653,6 +653,8 @@ const TDATA = [
         @test b isa BayesFactor
         @test b.models == ("alternative", "null")
         @test b.label == "JZS t-test, one-sample, rscale = 0.7071"
+        @test ttestbf(TDATA; μ0=0.5).label ==
+            "JZS t-test, one-sample, rscale = 0.7071, μ0 = 0.5"
         @test ttestbf(TDATA, 0.5 .* TDATA; paired=true).label ==
             "JZS t-test, paired, rscale = 0.7071"
         @test ttestbf(TDATA, TDATA[1:5]; rscale=1).label ==
@@ -1008,7 +1010,7 @@ const TDATA = [
                     "JZS t-test, paired, rscale = 0.7071, μ0 = $(round(d0; sigdigits=4))"
                 end
             )
-            @test b1.label == "JZS t-test, one-sample, rscale = 0.7071"
+            @test b1.label == replace(b.label, "paired" => "one-sample")
             @test logbf(ttestbf(x, y; paired=true, μ0=d0, rscale=1)) ==
                 logbf(ttestbf(x .- y; μ0=d0, rscale=1))
         end

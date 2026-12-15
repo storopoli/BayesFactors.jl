@@ -235,7 +235,7 @@ the result's `abserr` is its estimated error on the log scale.
 - `ttestbf(x; μ0)`: one-sample test of the mean of `x` against `μ0`. `N = n`, `ν = n − 1`,
   `t = (mean(x) − μ0) / (std(x) / √n)`; at least 2 observations.
 - `ttestbf(x, y; paired = true, μ0)`: the one-sample test on `x .- y`, of the mean
-  difference against `μ0`. A nonzero `μ0` appears in the label.
+  difference against `μ0`.
 - `ttestbf(x, y)`: two-sample test with pooled variance, `δ` the difference in means over
   the common standard deviation. `N = n₁n₂/(n₁ + n₂)`, `ν = n₁ + n₂ − 2`; at least one
   observation in each group and three in all. The null is equal means: a nonzero `μ0` is
@@ -249,8 +249,9 @@ are `1` and `√2`.
 
 Inputs are converted to `Float64`. From data, the t statistic is computed from the exact
 differences of the stored values (from `μ0`, or between pairs and then from `μ0`) after
-scaling by a power of 2, so the scale of the data matters only through the rounding of the stored values, and
-nothing overflows or underflows.
+scaling by a power of 2, so the scale of the data matters only through the rounding of the
+stored values, and nothing overflows or underflows. A nonzero `μ0` appears in the label of
+the result.
 
 Constant data (zero standard deviation, or zero pooled standard deviation), missing, `NaN`
 or infinite values, too few observations and a non-positive `rscale` are errors. An
@@ -268,7 +269,7 @@ function ttestbf(x::AbstractVector; μ0::Real=0, rscale::Real=√2 / 2)
     m0 = _float(μ0, "μ0")
     isfinite(m0) || throw(ArgumentError("μ0 must be finite, got $μ0"))
     r = _check_rscale(rscale)
-    return _onesample(xs, fill(m0, length(xs)), r, "one-sample")
+    return _onesample(xs, fill(m0, length(xs)), r, "one-sample"; null=m0)
 end
 
 function ttestbf(
@@ -377,8 +378,9 @@ end
 # log |t| of the one-sample test on the exact differences x .- y, less μ0. μ0 is subtracted
 # from the rounded differences s exactly, and the two rounding errors are added; their sum
 # is rounded only at the scale of the errors themselves. When x .- y is exact the result is
-# that of the one-sample test on x .- y against μ0.
-function _onesample(x, y, r, kind; μ0=0.0)
+# that of the one-sample test on x .- y against μ0. `null` is the null value the label
+# names: μ0 here, and for the one-sample test the value that `y` is filled with.
+function _onesample(x, y, r, kind; μ0=0.0, null=μ0)
     n = length(x)
     n >= 2 || throw(ArgumentError("the $kind t-test needs at least 2 observations, got $n"))
     s, e, h = _exactdiff(x, y)
@@ -397,7 +399,7 @@ function _onesample(x, y, r, kind; μ0=0.0)
         ),
     )
     lt = log(abs(m)) - (lss - log(n - 1.0)) / 2 + log(n) / 2
-    suffix = μ0 == 0 ? "" : string(", μ0 = ", round(μ0; sigdigits=4))
+    suffix = null == 0 ? "" : string(", μ0 = ", round(null; sigdigits=4))
     return _ttest(lt, n, 0, r; kind, suffix)
 end
 

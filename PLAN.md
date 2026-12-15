@@ -239,9 +239,9 @@ quadrature and rounding (0 only for an infinite result; the correlation test at 
 no quadrature), and a label naming the test and scale: `"JZS t-test, one-sample, rscale =
 0.7071"` (also `paired`, `two-sample`), `"proportion test, rscale = 0.5, p0 = 0.5"`, `"correlation test, rscale = 0.3333"`. The
 labels say `rscale` because `r` is also the sample correlation. The paired test takes `μ0`
-(milestone 13): the one-sample test on the exact differences less `μ0`, with
-`", μ0 = ..."` appended to the label when `μ0 ≠ 0`; the two-sample test refuses a nonzero
-`μ0`. The summary form of the
+(milestone 13): the one-sample test on the exact differences less `μ0`. The one-sample
+and paired labels end with `", μ0 = ..."` when `μ0 ≠ 0`; the two-sample test refuses a
+nonzero `μ0`. The summary form of the
 correlation test takes `r` and `n`, as `ttestbf` takes `t`, `n1` and `n2`; the proportion test
 needs none, since `y` and `n` are already its summary statistics.
 

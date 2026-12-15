@@ -85,7 +85,7 @@ R's `ttestBF(x = sleep$extra[sleep$group == 1], y = sleep$extra[sleep$group == 2
 paired = TRUE)` gives the same Bayes factor, 17.25888.
 
 With `μ0`, the paired test asks whether the mean difference is `μ0`. It is the one-sample
-test on `x .- y` against `μ0`, and its label names `μ0`:
+test on `x .- y` against `μ0`. The label names a nonzero `μ0`, for both tests:
 
 ```jldoctest
 julia> x = [0.7, -1.6, -0.2, -1.2, -0.1, 3.4, 3.7, 0.8, 0.0, 2.0];
