@@ -14,7 +14,7 @@ One pull request each, in this order.
 - [x] 0. Repository: licences, README, AGENTS.md, this file
 - [x] 1. Package skeleton: `Project.toml`, module, test environments, Aqua, formatter, CI, docs scaffold
 - [x] 2. Spike: chain to unconstrained draws to evidence on three conjugate Turing models (section 4)
-- [ ] 3. Evidence layer: proposal, iteration, NSE, diagnostics (section 3)
+- [x] 3. Evidence layer: proposal, iteration, NSE, diagnostics (section 3)
 - [ ] 4. Turing extension and extraction suite (section 4)
 - [ ] 5. Comparison layer: `bayesfactor`, `posterior_probabilities`, Savage-Dickey (sections 2, 5)
 - [ ] 6. Default tests: t, proportion, correlation, with R fixtures (section 6)
@@ -42,11 +42,22 @@ estimates.
 Hard dependencies: `LinearAlgebra`, `Random`, `Statistics`, Distributions `0.25`,
 LogDensityProblems `2`, LogExpFunctions `0.3, 1`, MCMCDiagnosticTools `0.3.15`, QuadGK `2`,
 HypergeometricFunctions `0.3`, SpecialFunctions `2`. Each is added in the pull request whose
-code first uses it.
+code first uses it. Milestone 3 added `LinearAlgebra`, `Random`, `Statistics` (compat `1`),
+LogDensityProblems, LogExpFunctions and MCMCDiagnosticTools. With those bounds, Julia 1.10.14
+and 1.13.5 both resolve LogDensityProblems 2.2.1, LogExpFunctions 1.0.6 and
+MCMCDiagnosticTools 0.3.20, and the core tests also pass on 1.10.14 with
+MCMCDiagnosticTools 0.3.15 **[O]**. Test-only: StableRNGs `1`, Distributions `0.25`
+(posterior sampling and reference densities), SpecialFunctions `2` (log-gamma in reference
+values).
 
 - MCMCDiagnosticTools gives `ess` (bridge weights), `mcse` (NSE, Savage-Dickey) and `rhat`.
   Releases before 0.3.15 are not used because 0.3.0 accepts only 3-d arrays **[R: v0.3.0
-  src/ess_rhat.jl L260; v0.3.15 L263]**.
+  src/ess_rhat.jl L260; v0.3.15 L263]**. At v0.3.20 all three take `(draws, [chains[,
+  parameters...]])`: a vector is one chain, a matrix is `(draws, chains)`, and a 3-d array
+  returns one value per parameter while a matrix returns a scalar **[R: src/ess_rhat.jl
+  L226-227, src/utils.jl L197-215]**. `ess(x; kind = :basic)`, `mcse(x; kind =
+  Statistics.mean)` (which is `std / √ess`, src/mcse.jl L45-51) and `rhat(x; kind = :rank)`
+  return `Float64` values as described **[O]**.
 - HypergeometricFunctions and SpecialFunctions are for the correlation test only.
 
 Weak dependencies: DynamicPPL `0.42.14` and FlexiChains `0.6, 0.7`, with one extension,
@@ -68,22 +79,42 @@ over the null. `inv` flips it. Errors are carried on the log scale.
 ```julia
 bridgesampling([rng,] ℓ, draws; proposal = NormalProposal(), split = true,
                nproposal = nothing, ess = true, tol = 1e-10, maxiter = 1_000,
-               logdensities = nothing, warn = true) -> BridgeEstimate
+               logdensities = nothing, warn = true, overlap_limit = 0.01,
+               weight_share_limit = 0.2, chain_discrepancy_limit = 4.0,
+               rhat_limit = 1.05, nse_limit = 0.1) -> BridgeEstimate
 bridgesampling([rng,] model::DynamicPPL.Model, chain; kwargs...)   # extension
 logevidence(e)
 nse(e)
 LogEvidence(value, nse = 0.0)   # analytic values or other estimators
 ```
 
-- `ℓ` implements `LogDensityProblems.logdensity` and `dimension` **[A]**. It is the
-  unnormalised log posterior on the unconstrained scale, log-Jacobian included.
-- `draws` is `(draws, chains, parameters)`, or a matrix `(draws, parameters)` for one chain
-  **[R: MCMCDiagnosticTools v0.3.20 src/ess_rhat.jl L226-227]**.
+- `ℓ` implements the LogDensityProblems interface: `capabilities` not `nothing`, `dimension`
+  and `logdensity` **[R: LogDensityProblems v2.2.1 src/LogDensityProblems.jl L67-120]**.
+  `bridgesampling` checks the first two and calls only `logdensity` and `dimension`. It is the
+  unnormalised log posterior on the unconstrained scale, log-Jacobian and every normalising
+  constant included. The interface allows a log density to be shifted by a constant (same
+  file, L105-118); here the constant ends up in the log evidence, and the docstring says so.
+- `draws` is `(draws, chains, parameters)`, or a matrix `(draws, parameters)` for one chain.
+  The matrix layout is this package's own: MCMCDiagnosticTools reads a matrix as
+  `(draws, chains)`, so a one-chain matrix is reshaped to `(draws, 1, parameters)` before any
+  diagnostic call **[R: v0.3.20 src/ess_rhat.jl L226-227]**.
+- `proposal = NormalProposal()` is fitted to the draws. `NormalProposal(μ, Σ)` is a fixed
+  proposal (checked symmetric and positive definite); it ignores `split` and every draw goes
+  into the estimator. `split = false` with a fitted proposal uses every draw both to fit and in
+  the estimator.
+- `nproposal` is `N₂`, the number of proposal draws; `nothing` means `N₁`, the number of
+  posterior draws in the estimator.
+- `logdensities` holds `logdensity(ℓ, θ)` at every posterior draw: size `(draws, chains)`, or
+  a vector for a matrix of draws. It replaces the evaluation of `ℓ` at the posterior draws
+  only; every value is checked, including the fitting half.
 - Contract, stated in the docstring: the draws are stationary, equally weighted draws from
   the posterior of exactly this model and data.
-- `BridgeEstimate <: AbstractEvidence` holds `logevidence`, `nse`, `converged`, `iterations`,
-  `ndraws`, `nproposal`, `ess`, `overlap`, `chain_logevidence`, `max_weight_share`,
-  `rhat_max`, the fitted proposal, and the log ratios `l1`, `l2`.
+- `BridgeEstimate <: AbstractEvidence` holds `logevidence`, `nse`, `failure` (the reason, or
+  `nothing`), `converged`, `iterations`, `bisection`, `ndraws` (`N₁`), `nchains`, `nparams`,
+  `nfit`, `nproposal`, `ess` (`N₁ₑ`), `s1`, `overlap`, `max_weight_share`,
+  `chain_logevidence`, `chain_nse`, `chain_discrepancy`, `rhat_max`, `integer_params`, the
+  proposal, the log ratios `l1` (a `(draws, chains)` matrix) and `l2`, and `flags`, the
+  diagnostics that fired.
 - A failed estimate has `logevidence = NaN` and `bayesfactor` refuses it.
 
 ```
@@ -91,7 +122,11 @@ BridgeEstimate
   log evidence: -146.2931 ± 0.0042 (NSE)
   4000 posterior draws (ESS 3120) in 4 chains, 4000 proposal draws, 5 parameters
   converged in 9 iterations, estimated overlap 0.87
+  proposal: full covariance from 4000 draws
 ```
+
+A last line `flags: ...` lists the diagnostics that fired. The log evidence is rounded to the
+NSE's second significant digit.
 
 ### Comparison
 
@@ -164,28 +199,58 @@ posterior_probabilities((; alt = e1, null = e0))
 From Meng and Wong (1996), Gronau et al. (2017) and Frühwirth-Schnatter (2004). Notation:
 `q` unnormalised posterior, `g` proposal density, `l = log q − log g`.
 
-1. **Split.** The first half of every chain fits the proposal; the second half of every chain
-   goes into the estimator. Tests also use independent fitting and evaluation draws, because
-   adjacent halves of a short chain are still dependent.
-2. **Proposal.** Multivariate normal with the mean and covariance of the fitting half,
-   through a Cholesky factor; sampling and log density written by hand. Checked first: more
-   fitting draws than parameters, no parameter with zero variance, condition number below a
-   stated limit. A failed check adds a ridge scaled by the mean variance, then falls back to
-   the diagonal, and the result records which was used. A constant parameter is an error.
+1. **Split.** The first `⌊n/2⌋` draws of every chain fit the proposal; the rest go into the
+   estimator. Tests also use independent fitting and evaluation draws, because adjacent halves
+   of a short chain are still dependent.
+2. **Proposal.** Multivariate normal with the mean and covariance of the fitting draws, through
+   a Cholesky factor; sampling and log density written by hand. Checks, and what each failure
+   does:
+   - Fewer than 2 fitting draws, or a parameter with zero variance in them: error. A parameter
+     constant over all draws, or over the draws that go into the estimator, is an error before
+     that.
+   - No more fitting draws than parameters: the diagonal, directly. A ridge on a rank-deficient
+     estimate leaves directions with almost no variance, which ruins the overlap.
+   - The condition number of the correlation matrix `R` of the fitting draws above `condlimit`
+     (default `1e12`), or no Cholesky factor: a ridge `R + λI`, which is `Σ + λ diag(Σ)`, with
+     `λ` the smallest value that gives condition number `condlimit/10`. The ridge is scaled by
+     each parameter's own variance rather than the mean variance, which would swamp parameters
+     on small scales. If the ridged matrix still fails, the diagonal.
+   - The result records `covariance` (`:full`, `:ridge`, `:diagonal`, `:fixed`), `ridge` and
+     `cond`, and a fallback fires the `:proposal` flag.
+
+   The limit is a numerical safeguard: the proposal is the normal defined by its own factor,
+   so an inaccurate factor costs nothing, while the ridge widens the posterior's thinnest
+   direction. Two parameters with correlation `1 − 1e-12` (condition number `2e12`), 2000
+   draws in the estimator: the full covariance gives NSE 0.0005; the ridge at `condlimit =
+   1e10` widens the thin direction 45-fold in standard deviation (NSE 0.093, overlap 0.10),
+   at `1e12` 4.5-fold (NSE 0.028, overlap 0.56) **[O]**.
 3. **Sizes and weights.** `N₂ = N₁` proposal draws by default. `s₁ = N₁ₑ/(N₁ₑ + N₂)`, with
-   `N₁ₑ` the median over parameters of `ess(...; kind = :basic)`, capped at `N₁`. This is a
-   heuristic for correlated draws; the estimator is consistent for any `s₁`. `ess = false`
-   uses `N₁`. At least 20 draws per chain are required, below which the ESS is `NaN` **[R:
-   MCMCDiagnosticTools v0.3.20 src/ess_rhat.jl L469-480]**.
+   `N₁ₑ` the median over parameters of `ess(...; kind = :basic)` on the evaluation draws,
+   capped at `N₁`. This is a heuristic for correlated draws; the estimator is consistent for
+   any `s₁`. `ess = false` uses `N₁`. `ess` gives `NaN` with a warning when the draws per chain
+   it is given, halved, are at most 4 **[R: MCMCDiagnosticTools v0.3.20 src/ess_rhat.jl
+   L469-480]**, so each chain needs at least 10 draws in the estimator: 19 per chain with
+   `split = true`, not 20 as written before **[O]**. The NSE needs the same through `mcse`, so
+   `ess = false` does not lift the requirement, and fewer draws are an error.
 4. **Iteration, in log space.** With `l* = median(l₁)` and `ρ = log r`:
    - `log num = logsumexp_j[(l₂ⱼ − l*) − logaddexp(log s₁ + l₂ⱼ − l*, log s₂ + ρ)] − log N₂`
    - `log den = logsumexp_i[−logaddexp(log s₁ + l₁ᵢ − l*, log s₂ + ρ)] − log N₁`
    - `ρ ← F(ρ) = log num − log den`, starting from `ρ = 0`; `log p̂(y) = ρ + l*`.
-5. **Stopping rule.** Stop when `|Δρ| < tol`. At `maxiter`, switch to bisection on
-   `F(ρ) − ρ`. Every term's log-derivative in `ρ` lies in (−1, 0), so `F′` lies in (−1, 1)
-   and `F(ρ) − ρ` is strictly decreasing with one root. A test forces the fallback with
-   `maxiter = 3` and requires the same answer.
+5. **Stopping rule.** Stop when `|Δρ| = |F(ρ) − ρ| < tol`. At `maxiter`, switch to bisection on
+   `F(ρ) − ρ`: bracket by doubling steps from the last iterate, then halve until
+   `|F(ρ) − ρ| < tol` or the bracket cannot be split. Checked, with a condition **[O]**: the
+   derivative of each log-sum in `ρ` is minus a weighted mean of `s₂e^ρ/(s₁e^x + s₂e^ρ)`,
+   which lies in (0, 1), so `F′ = B − A` with `A, B ∈ (0, 1)` and `F′ ∈ (−1, 1)`; `F(ρ) − ρ`
+   is strictly decreasing. It has exactly one root when every `l₁` is finite and at least one
+   `l₂` is finite: `F` then tends to `log mean(e^{l₂})` as `ρ → ∞` and to
+   `log(#finite l₂ / N₂) − log mean(e^{−l₁})` as `ρ → −∞`, both finite. If every `l₂` is
+   `−Inf`, `F ≡ −Inf` and there is no root (rule 6). A test evaluates `F` independently in
+   `BigFloat` and confirms both properties and the root. Since `|F′| < 1` everywhere, the
+   distance of the fixed-point iterate to the root strictly decreases, so the iteration
+   converges in exact arithmetic and bisection is a safeguard for slow cases. A test forces
+   the fallback with `maxiter = 3` and `maxiter = 0` and gets the same answer to `1e-8`.
 6. **Non-finite and degenerate inputs.**
+   - Non-finite draws are an error.
    - `-Inf` at a proposal draw is valid and contributes zero.
    - `NaN` or `+Inf` anywhere, or `-Inf` at a posterior draw, is an error with the count.
    - All proposal draws at `-Inf` is a failed estimate.
@@ -195,21 +260,56 @@ From Meng and Wong (1996), Gronau et al. (2017) and Frühwirth-Schnatter (2004).
    `RE² = Var(f₁)/(N₂ mean(f₁)²) + (mcse(f₂; kind = mean)/mean(f₂))²` and `nse = √RE²`.
    `mcse` runs on the `(draws, chains)` matrix of the `f₂` values, with the same `s₁` as the
    iteration. The NSE is validated against the spread over replications (section 7), not
-   against another package's error estimate.
+   against another package's error estimate. Checked: this is the first-order relative error of
+   the bridge estimator with bridge function `1/(s₁q + s₂rg)`, the two terms independent
+   because the proposal draws are independent of the posterior draws. For the iterated
+   estimator, linearising `mean_g[q h_r] − r mean_p[g h_r] = 0` around the true `r`, the terms
+   from the dependence of `h_r` on `r` cancel, so the same formula holds for any `s₁`. The
+   calibration in section 7 passes **[O]**.
 
-Detected, with a warning and a field in the result:
+Detected, with a field in the result, a flag in `flags`, and a warning when `warn = true`:
 
-| Failure | How |
-|---------|-----|
-| Non-convergence | `converged = false` after the bisection fallback |
-| Poor overlap | `overlap = mean(f₁)`, an estimate of `∫ p g/(s₁p + s₂g)`. The integral is at most 1; the estimate can exceed 1 and is not clamped |
-| A few draws dominating | `max_weight_share`: the largest term's share of each sum |
-| Sensitivity to the evaluation subset | Rerun the iteration per chain with the shared proposal draws. It cannot see symmetric separated modes; a regression test documents that |
-| Chains that disagree | `rhat_max` over parameters |
-| Integer-valued column | Warning in the core; the extension rejects discrete latent variables |
-| Large error | `nse > 0.1` |
+| Failure | How | Threshold keyword, default |
+|---------|-----|----------------------------|
+| Non-convergence | `converged = false` after the bisection fallback | `tol` |
+| Proposal fallback | `proposal.covariance` is `:ridge` or `:diagonal` | `condlimit` of `NormalProposal`, `1e12` |
+| Poor overlap | `overlap`, the mean over proposal draws of `2p̂/(p̂ + g)`, an estimate of `∫ 2pg/(p + g) ≤ 1`. It can exceed 1 and is not clamped | `overlap_limit`, 0.01 |
+| A few draws dominating | `max_weight_share`: the largest term's share of the numerator or the denominator sum | `weight_share_limit`, 0.2 |
+| Sensitivity to the evaluation subset | Rerun the iteration per chain with the shared proposal draws (`chain_logevidence`, `chain_nse`); `chain_discrepancy = max_j \|ℓ̂ⱼ − ℓ̂\| / nseⱼ`. Needs two chains. It cannot see symmetric separated modes; a regression test documents that | `chain_discrepancy_limit`, 4 |
+| Chains that disagree | `rhat_max`, the largest rank-normalised split R-hat over parameters, from all draws | `rhat_limit`, 1.05 |
+| Integer-valued column | `integer_params`; the extension rejects discrete latent variables | none |
+| Large error | `nse` | `nse_limit`, 0.1 |
 
-Thresholds are heuristics, exposed as keywords and documented as heuristics.
+Changes from the earlier table, both **[O]**:
+
+- The overlap was `mean(f₁)`, with the iteration's weights. As `s₁ → 0` that tends to
+  `∫ p = 1` whatever the overlap; it equals 1 in the limit, because `p̂(y)` is then the
+  importance sampling estimate. Observed: a two-mode target with one chain per mode has
+  `N₁ₑ ≈ 5`, `s₁ = 0.0024` and `mean(f₁) = 0.999`, confirmed by quadrature. The same happens
+  for `N₂ ≫ N₁`. Equal weights do not depend on the sample sizes.
+- The per-chain rerun is compared through each chain's own NSE. The absolute spread grows with
+  the NSE: 0.9 on a healthy five-parameter target with 4 × 20 draws, while the 0.3/0.7 mixture
+  below gave only 0.22 to 0.4.
+
+How the thresholds were set (`StableRNG`, iid draws unless stated) **[O]**:
+
+- Healthy targets, t₅ and skew in 1, 5 and 20 parameters, 4 chains of 100 to 2000 iid draws,
+  30 seeds each: `chain_discrepancy` at most 2.9, `max_weight_share` at most 0.14, `rhat_max`
+  at most 1.043, `overlap` down to 0.066 on the 20-parameter skew target, whose estimates were
+  still within 2.2 NSE. With 20 draws per chain these reach 5.8, 0.92, 1.17 and 0.006, with
+  NSEs up to 1.2 in 20 parameters: too few draws, and the flags say so. Skew with AR(1) draws, ϕ = 0.9: with
+  500 draws per chain (ESS about 25 per chain) `rhat_max` reaches 1.12 and fires, as it
+  should for chains that short; with 2000 draws it is at most 1.03, and the other
+  diagnostics stay quiet in both.
+- Fixed proposal `N(δ, 1)` for `N(0, 1)`, 4000 draws, 50 seeds: the NSE stays calibrated
+  (variance ratio 0.99 to 1.3) down to `δ = 6`, overlap 0.004 and weight share 0.12, and fails
+  at `δ = 8` (overlap 5e-5, weight share 0.89, variance ratio 2.9). A proposal 16 times too
+  wide in 5 dimensions fails the same way (overlap 2e-4, ratio 5.5, mean error −4.4 SE).
+- Mixture of `N(±a, 1)`, one chain per mode: weights 0.3/0.7 give `chain_discrepancy` 5.5 to
+  13 with 1000 draws per chain; equal weights give at most 1.6 (undetected), and R-hat is
+  about 1.8 in both cases. With one chain per mode the ESS weighting drives `s₁` towards 0,
+  and the pooled estimate stayed within 1.5 NSE of the truth in every case tried.
+- The NSE limit 0.1 is the plan's. The nse flag fires before the NSE stops being calibrated.
 
 Documented only: a mode no chain visited; modes with matching marginal moments; models whose
 structure changes between draws **[R: DynamicPPL v0.42.14 src/logdensityfunction.jl
@@ -397,15 +497,25 @@ Analytic evidence:
 
 - A multivariate t₅ and a skew target with known normalising constants, in 1, 5 and 20
   dimensions, sampled iid, with a fitted proposal and with a fixed, deliberately mismatched
-  normal proposal.
+  normal proposal (mean moved by half a standard deviation, covariance scaled by 0.8² for t₅
+  and 1.3² for skew). The skew target is a sinh-arcsinh transform of a standard normal
+  followed by a linear map, normalised by the change of variables. Each reference is checked
+  once by another route in `test/bridge.jl`: the t₅ density against Distributions'
+  `MvTDist`, both targets in one dimension by trapezoidal quadrature after `x = sinh(t)`
+  (to 1e-12), Beta-binomial, Gamma-Poisson and normal-normal by the same quadrature, and the
+  regression by `log q(θ) − log p(θ | y)` with the posterior density from Distributions.
 - Conjugate models: normal-normal, Beta-binomial, Gamma-Poisson, normal-inverse-gamma
-  regression; in the core with hand-written transforms, and in the extension as Turing
-  models.
-- Invariance: adding ±1000 to the log density shifts the log evidence by exactly that and
-  leaves every diagnostic unchanged. Unequal `N₁` and `N₂`, and ESS weights far from ½.
+  regression; in the core with hand-written transforms (milestone 3, `test/testmodels.jl`),
+  and in the extension as Turing models.
+- Invariance: adding ±1000 to the log density shifts the log evidence by that amount to
+  rounding (difference 0.0 in the test case; asserted to 1e-10) and leaves the diagnostics
+  unchanged to about 1e-14 relative, ESS and R-hat identical **[O]**. Unequal `N₁` and `N₂`
+  (`N₂` = 200 and 20000 for `N₁` = 2000), and ESS weights far from ½ (`s₁ < 0.05` from AR(1)
+  draws with ϕ = 0.98, `s₁ > 0.95` with 100 proposal draws).
 - Failure targets, each chosen to trigger one diagnostic: no overlap; a two-mode mixture with
   one chain per mode, asymmetric (detected) and symmetric (documented as undetected); a
-  forced bisection fallback; a constant parameter.
+  forced bisection fallback; a constant parameter. `test/diagnostics.jl` has a firing and a
+  quiet case for every diagnostic in section 3.
 
 Tolerances:
 
@@ -413,7 +523,21 @@ Tolerances:
 - Accuracy: `|estimate − exact| ≤ 5·nse + 0.01`, and `nse` below a cap set per case.
 - NSE calibration, over 200 replications on cheap targets with iid and AR(1) (ρ = 0.9)
   draws: the variance of the estimates divided by the mean squared NSE lies in 0.6 to 1.6,
-  and the mean error is within 3 standard errors of zero.
+  and the mean error is within 3 standard errors of zero. Implemented on the two-parameter
+  skew target, iid 4 × 500 draws and AR(1) 4 × 1000 draws (AR(1) on the normal scale, then
+  the transform, so the chain is stationary with the target as its margin), each with the
+  proposal fitted to the first halves and fitted to an independent second set of draws
+  **[O]**:
+
+  | Draws | Fitting draws | Variance ratio | Mean error / SE | RMS NSE |
+  |-------|---------------|----------------|-----------------|---------|
+  | iid | first halves | 0.91 | 1.02 | 0.024 |
+  | iid | independent | 0.93 | −1.82 | 0.017 |
+  | AR(1) | first halves | 0.82 | −2.23 | 0.025 |
+  | AR(1) | independent | 0.85 | −1.39 | 0.017 |
+
+  The same on 1000 other seeds, first halves: iid 0.89 and 0.74, AR(1) 1.06 and −0.29, so
+  the −2.23 is chance, not bias.
 - Savage-Dickey: Monte Carlo error and smoothing bias are tested separately.
 - Fixtures: `|log BF − R| ≤ 1e-6`. A fixture that fails is compared with a `BigFloat`
   reference; if Julia matches that and R does not, the fixture is flagged in the file with
@@ -492,4 +616,4 @@ negative binomial models.
 | FlexiChains 0.7 in compat | Only if the upgrade-based CI job passes |
 | Models that need thread-safe evaluation | Rejected in v0.1 |
 | Policy for `|r| = 1` in the correlation test | Undecided |
-| Diagnostic thresholds | Set against the failure targets in milestones 3 and 5 |
+| Diagnostic thresholds | Evidence layer set in milestone 3 (section 3); Savage-Dickey in milestone 5 |
