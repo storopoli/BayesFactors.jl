@@ -72,10 +72,10 @@ function _flags(r, limits)
         "$(round(r.max_weight_share; sigdigits=2)) of its sum " *
         "> weight_share_limit = $(limits.weight_share_limit)",
     )
-    spread = r.chain_discrepancy
-    spread > limits.chain_discrepancy_limit && flag!(
+    r.chain_discrepancy > limits.chain_discrepancy_limit && flag!(
         :chain_discrepancy,
-        "the per-chain log evidence estimates differ by $(round(spread; sigdigits=3)) " *
+        "the per-chain estimates disagree: one chain's log evidence differs from the " *
+        "pooled one by $(round(r.chain_discrepancy; sigdigits=3)) times its NSE " *
         "> chain_discrepancy_limit = $(limits.chain_discrepancy_limit)",
     )
     r.rhat_max > limits.rhat_limit && flag!(
