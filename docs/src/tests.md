@@ -30,7 +30,7 @@ julia> ttestbf(d)
 BayesFactor: alternative over null (JZS t-test, one-sample, rscale = 0.7071)
   log BF: 1.66947
   BF:     5.30935
-  deterministic error: 3.2e-13 (log scale)
+  deterministic error: 1.0e-12 (log scale)
 ```
 
 The data are 5.3 times as probable under the alternative as under the null. The three
@@ -62,7 +62,7 @@ julia> ttestbf(a, b; rscale = 1)
 BayesFactor: alternative over null (JZS t-test, two-sample, rscale = 1.0)
   log BF: 2.56189
   BF:     12.9604
-  deterministic error: 7.1e-13 (log scale)
+  deterministic error: 1.1e-12 (log scale)
 ```
 
 The `sleep` data in R's datasets package give the extra hours of sleep of ten patients
@@ -77,7 +77,7 @@ julia> ttestbf(x, y; paired = true)
 BayesFactor: alternative over null (JZS t-test, paired, rscale = 0.7071)
   log BF: 2.84833
   BF:     17.2589
-  deterministic error: 4.2e-13 (log scale)
+  deterministic error: 1.1e-12 (log scale)
 ```
 
 R's `ttestBF(x = sleep$extra[sleep$group == 1], y = sleep$extra[sleep$group == 2],
@@ -95,7 +95,7 @@ julia> proportionbf(31, 50)
 BayesFactor: alternative over null (proportion test, rscale = 0.5, p0 = 0.5)
   log BF: 0.179217
   BF:     1.19628
-  deterministic error: 7.5e-13 (log scale)
+  deterministic error: 3.2e-13 (log scale)
 ```
 
 31 successes in 50 trials hardly distinguish the two hypotheses: the Bayes factor is 1.2.
@@ -115,7 +115,7 @@ julia> correlationbf(; r = 0.45, n = 25)
 BayesFactor: alternative over null (correlation test, rscale = 0.3333)
   log BF: 1.25313
   BF:     3.50129
-  deterministic error: 5.0e-13 (log scale)
+  deterministic error: 8.0e-13 (log scale)
 ```
 
 ## Default scales
@@ -155,17 +155,22 @@ Errors are `ArgumentError`s that say what is wrong, except where the table says 
 | `x` and `y` of different lengths, paired or correlation | `DimensionMismatch` |
 | ``t = \pm\infty`` | `logbf = Inf`, the limit as ``\lvert t \rvert \to \infty`` |
 | `t` that is `NaN`, or `μ0` not finite | error |
-| ``\lvert r \rvert = 1`` | the limit as ``\lvert r \rvert \to 1``: finite for ``n < 2/\kappa + 2``, `Inf` from there on |
+| ``\lvert r \rvert = 1`` (summary form, or data exactly on a line) | the limit as ``\lvert r \rvert \to 1``: Gauss's formula for ``n < 2/\kappa + 2``, `Inf` from there on; a scale within rounding of ``2/(n - 2)`` counts as on the boundary, so `rscale = 1/3` gives `Inf` from ``n = 8`` |
+| data within rounding of a line, but not on one | an ordinary finite result, from ``1 - r^2`` of the stored values |
 | ``\lvert r \rvert > 1``, or `r` that is `NaN` | error |
 | ``y = 0`` or ``y = n`` | an ordinary finite result |
 | ``p_0 \le 0``, ``p_0 \ge 1``, or `NaN` | error: the prior is centred on ``\mathrm{logit}(p_0)`` |
 | `rscale` that is not positive and finite | error |
-| counts (`n1`, `n2`, `y`, `n`) that are not of an integer type, such as `10.0` | error |
+| counts (`n1`, `n2`, `y`, `n`) that are not of an integer type, such as `10.0`, or do not fit in an `Int` | error |
+| values of other real types, such as `BigFloat` | converted to `Float64` first: a finite value outside its range is an error, and so is a `p0` that rounds to 0 or 1, or an `rscale` that rounds to 0 |
 
-Constant data are detected with `allequal`. A test for a zero standard deviation would
-miss `fill(0.1, 3)`, whose computed standard deviation is about ``10^{-17}``, and the t
-statistic would be of order ``10^{16}``. A quadrature that fails to reach its tolerance
-throws an `ErrorException` instead of returning a number.
+Constant data are detected by comparing the values with `==`, so that `0.0` and `-0.0` are
+equal, and in the paired test the exact differences. A test for a zero standard deviation
+would miss `fill(0.1, 3)`, whose computed standard deviation is about ``10^{-17}``, and the
+t statistic would be of order ``10^{16}``. The t statistic and the correlation from data
+depend on the scale of the data only through the rounding of the stored values, and the t
+statistic is that of the stored values, also when they lie far from `μ0` or from each other. A quadrature that fails
+to reach its tolerance throws an `ErrorException` instead of returning a number.
 
 ```@meta
 DocTestSetup = nothing

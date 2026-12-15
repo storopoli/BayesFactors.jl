@@ -181,14 +181,27 @@ of draws under the kernel.
 ## Default tests
 
 Each log Bayes factor is the log of a one-dimensional integral ``\int \exp f(u)\, du``
-over the real line, plus terms in closed form. The package locates the highest mode ``m`` of ``f``, rescales by ``s = 1 /
-\sqrt{-f''(m)}``, places a breakpoint at every local maximum, and integrates
-``\exp(f - f(m))`` by adaptive Gauss-Kronrod quadrature (QuadGK) with relative tolerance
-``10^{-12}``. The reported `abserr` is the quadrature's estimate of its relative error,
-which is the error of the log, plus 4 machine epsilons times the sum of the absolute
-values of the terms that make up the log integrand at the mode and the constants, for the
-rounding in large terms. An integral that is not finite and positive, or with an estimated
-relative error above ``10^{-8}``, is an error.
+over the real line, plus terms in closed form. The package locates every local maximum of
+``f``, and on each side of each one the points where ``f`` has fallen below the maximum by
+``1/4, 1, 2, 4, \dots, 256`` and 750. These are the breakpoints of an adaptive
+Gauss-Kronrod quadrature (QuadGK) of ``\exp(f - \max f)`` with relative tolerance
+``10^{-12}``, over the finite interval between the outermost points, beyond which the
+integrand underflows. The curvature at the mode is not used for the scale: where ``f`` has
+a plateau or a shoulder, a scale from the curvature is far too narrow, and a quadrature on
+that scale misses the mass and reports a small error for the part it found. The integral
+is computed a second time with every other breakpoint and the 9-point instead of the
+7-point Gauss rule.
+
+The reported `abserr` is the larger of the first quadrature's estimate of its relative
+error and the relative difference of the two quadratures, which is the error of the log,
+plus 4 machine epsilons times the sum of the absolute values of the terms that make up the
+log integrand and the constants, at the largest over the points that carry the mass, for
+the rounding in large terms. An integral that is not finite and positive, or with an error
+above ``10^{-8}``, is an error.
+
+Inputs are converted to `Float64` before they are checked, so that a value of another type
+that is finite but outside the range of `Float64`, or a probability that rounds to 0 or 1,
+is an error rather than an infinite or degenerate input.
 
 ### JZS t-test
 
@@ -205,11 +218,33 @@ prior ``1/\sigma^2`` on the variance under both hypotheses (Rouder et al. 2009),
 ```
 
 with ``N = n`` and ``\nu = n - 1`` for one sample or paired differences, and ``N = n_1 n_2
-/ (n_1 + n_2)``, ``\nu = n_1 + n_2 - 2`` for two samples. The integral is taken over
-``\log g``. For few degrees of freedom with a large ``t`` or a small ``r`` the integrand
-has two modes, one near ``g = 1`` from the prior and one at large ``g`` from the
-likelihood; the package scans an interval that contains every stationary point and makes
-each local maximum a breakpoint.
+/ (n_1 + n_2)``, ``\nu = n_1 + n_2 - 2`` for two samples, both computed in floating point
+so that ``n_1 n_2`` cannot overflow. The integral is taken over ``\log g``. For few degrees
+of freedom with a large ``t`` or a small ``r`` the integrand has two modes, one near
+``g = 1`` from the prior and one at large ``g`` from the likelihood; the package scans an
+interval that contains every stationary point and makes each local maximum a breakpoint.
+For ``n = 2`` and large ``t`` the integrand is nearly flat from ``g \approx 1`` to
+``g \approx t^2``; its derivative is written without cancellation so that the sign
+changes found by the scan are real ones. The computation uses ``\log \lvert t \rvert``, so
+every finite ``t`` can be used.
+
+From data, ``t`` is computed from the exact differences of the stored values from
+``\mu_0`` (one sample), between pairs (paired), or from the first value (two samples), each
+held as a rounded difference and its rounding error. The values are scaled by a power of 2
+and the deviations from the mean are scaled again before they are squared, so multiplying
+the data by a constant changes the result only through the rounding of the scaled values,
+and nothing overflows or underflows; the sum of squares is corrected for the rounding of
+the mean.
+
+For ``n = 2`` (``N = 2``, ``\nu = 1``) and ``r = \sqrt{2}/2``, so that ``N r^2 = 1``,
+substituting ``x = g^{-1/2}`` gives, with ``A = 1 + t^2``,
+
+```math
+\mathrm{BF}_{10} = \sqrt{2/\pi} \int_0^\infty
+  \frac{A x \sqrt{1 + x^2}}{1 + A x^2} e^{-x^2/2}\, dx,
+```
+
+which the tests evaluate in `BigFloat` up to the largest finite ``t``.
 
 ### Proportion test
 
@@ -223,15 +258,21 @@ With ``\lambda = \mathrm{logit}(p) \sim \mathrm{Logistic}(\mathrm{logit}(p_0), r
      {\binom{n}{y} p_0^{y} (1 - p_0)^{n-y}},
 ```
 
-with ``\sigma`` the logistic function. The log integrand is concave, so it has one mode.
-At ``p_0 = 1/2`` and ``r = 1``, ``\sigma(\lambda)`` is uniform on ``(0, 1)`` under the prior,
-and ``\mathrm{BF}_{10} = 2^n B(y + 1, n - y + 1)``.
+with ``\sigma`` the logistic function. The integral is taken over ``z = (\lambda -
+\mathrm{logit}(p_0))/r``, which has the standard logistic distribution under the prior, so
+that a small ``r`` does not make the peak narrower than the spacing of `Float64` values
+near ``\mathrm{logit}(p_0)``. The log integrand is concave, so it has one mode.
+``\mathrm{logit}(p_0)`` is computed as ``\log p_0 - \log(1 - p_0)``, finite for subnormal
+``p_0``. At ``p_0 = 1/2`` and ``r = 1``, ``\sigma(\lambda)`` is uniform on ``(0, 1)`` under
+the prior, and ``\mathrm{BF}_{10} = 2^n B(y + 1, n - y + 1)``. For any ``p_0`` at ``r =
+1``, with ``\alpha = p_0/(1 - p_0)``, one success in one trial gives ``\mathrm{BF}_{10} =
+(\alpha - 1 - \log \alpha)/((1 - \alpha)^2 (1 - p_0))``.
 
 ### Correlation test
 
 With ``(\rho + 1)/2 \sim \mathrm{Beta}(1/\kappa, 1/\kappa)`` and Jeffreys priors on the
 means and standard deviations, the Bayes factor depends on the sample correlation ``r`` and
-the sample size ``n`` (Ly, Verhagen and Wagenmakers 2016):
+the sample size ``n`` (Ly, Verhagen and Wagenmakers 2016, eq. 25):
 
 ```math
 \mathrm{BF}_{10} =
@@ -240,21 +281,40 @@ the sample size ``n`` (Ly, Verhagen and Wagenmakers 2016):
 \; {}_2F_1\!\left(\frac{n-1}{2}, \frac{n-1}{2}; \frac{n + 2/\kappa}{2}; r^2\right).
 ```
 
-With ``a = (n - 1)/2`` and ``c = (n + 2/\kappa)/2``, the hypergeometric function is
-bounded on ``[0, 1]`` when ``c > 2a``, that is ``n < 2/\kappa + 2``. Otherwise Euler's
-transformation ``{}_2F_1(a, a; c; z) = (1 - z)^{c - 2a}\, {}_2F_1(c - a, c - a; c; z)``
-gives a bounded function. Either way it is ``{}_2F_1(\beta, \beta; c; z)`` with ``\beta =
-\min(a, c - a)``, computed from Euler's integral
+By the duplication formula ``B(\alpha, \alpha) = 2^{1 - 2\alpha} B(\alpha, 1/2)``, the
+constant is ``B(c - 1/2, 1/2) / B(1/\kappa, 1/2)``, with ``c = (n + 2/\kappa)/2``. The
+printed form is a difference of terms of size ``1/\kappa`` that cancel to leading order,
+which loses all precision for a small ``\kappa``; this one has no such terms.
+
+With ``a = (n - 1)/2``, the hypergeometric function is bounded on ``[0, 1]`` when
+``c > 2a``, that is ``n < 2/\kappa + 2``. When ``c < 2a``, Euler's transformation
+``{}_2F_1(a, a; c; z) = (1 - z)^{c - 2a}\, {}_2F_1(c - a, c - a; c; z)`` gives a bounded
+function. At ``c = 2a`` neither form is bounded: the function is zero-balanced and grows
+like ``\log(1/(1 - z))`` as ``z \to 1``, and the log integrand below is flat over a range
+of length ``\log(1/(1 - z))``. Either way it is ``{}_2F_1(\beta, \beta; c; z)`` with
+``\beta = \min(a, c - a)``, computed from Euler's integral
 
 ```math
 {}_2F_1(\beta, \beta; c; z) = \frac{1}{B(\beta, c - \beta)}
   \int_0^1 t^{\beta - 1} (1 - t)^{c - \beta - 1} (1 - z t)^{-\beta}\, dt,
 ```
 
-after the substitution ``t = \sigma(w)``, which makes the log integrand concave. The ratio
-of gamma functions is ``B(c - 1/2, 1/2)/\sqrt{\pi}``, computed with the log-beta function.
-At ``\lvert r \rvert = 1`` the series converges only for ``c > 2a``; otherwise the Bayes
-factor is infinite.
+after the substitution ``t = \sigma(w)``, which makes the log integrand concave. The
+package works with ``\log(1 - r^2)`` rather than ``r``. At ``r = 0`` the hypergeometric
+function is 1 and there is no integral. At ``\lvert r \rvert = 1`` the series converges only
+for ``c > 2a``, to Gauss's ``\Gamma(c)\Gamma(c - 2a)/\Gamma(c - a)^2``, which the package
+uses directly; otherwise the Bayes factor is infinite. ``c - 2a = (1 - \kappa(n/2 -
+1))/\kappa`` is computed with a fused multiply-add, and a scale within 4 machine epsilons
+of ``2/(n - 2)``, such as the `Float64` nearest 1/3 at ``n = 8``, is taken to be on the
+boundary, so that the result does not depend on the last bit of the scale.
+
+From data, ``1 - r^2`` is the squared length of the residual of one centred vector,
+scaled to unit length, on the other, which keeps its relative accuracy as ``\lvert r
+\rvert \to 1``. Below ``10^{-3}`` it is computed exactly from the stored values in integer
+arithmetic: each vector is a vector of integers times a power of 2, and ``1 - r^2 =
+(S_{xx} S_{yy} - S_{xy}^2)/(S_{xx} S_{yy})`` with ``S_{xy} = n \sum x_i y_i - \sum x_i
+\sum y_i``. So only points exactly on a line give ``\lvert r \rvert = 1``. In the summary
+form, ``1 - r^2`` is computed in the precision of ``r`` before conversion to `Float64`.
 
 ## References
 
