@@ -116,8 +116,7 @@ end
     end
 end
 
-# The end-to-end example in PLAN.md section 2, as written. `bayesfactor` and
-# `posterior_probabilities` arrive with milestone 5; only the two evidences are checked.
+# The end-to-end example in PLAN.md section 2, as written.
 @model function null(y)
     σ ~ Exponential(1)
     for i in eachindex(y)
@@ -145,4 +144,13 @@ end
         @test isempty(e.flags)
         @test nse(e) < 0.02
     end
+
+    bf = bayesfactor(e1, e0)
+    @test logbf(bf) == logevidence(e1) - logevidence(e0)
+    @test nse(bf) ≈ hypot(nse(e1), nse(e0))
+    @test nse(bf) < 0.03
+    p = posterior_probabilities((; alt=e1, null=e0))
+    @test p[:alt] + p[:null] ≈ 1
+    @test p[:alt] ≈ 1 / (1 + exp(-logbf(bf)))
+    @test all(<(0.01), values(p.nse))
 end

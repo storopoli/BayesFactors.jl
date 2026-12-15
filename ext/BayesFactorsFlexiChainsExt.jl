@@ -1,6 +1,7 @@
 module BayesFactorsFlexiChainsExt
 
 using BayesFactors: BayesFactors, bridgesampling
+using Distributions: Distributions
 using DynamicPPL:
     DynamicPPL,
     Model,
@@ -33,9 +34,6 @@ using DynamicPPL:
 using FlexiChains: FlexiChains, FlexiChain
 using LogDensityProblems: LogDensityProblems
 using Random: Random, AbstractRNG
-
-# DynamicPPL depends on Distributions; this package does not.
-const Distributions = DynamicPPL.Distributions
 
 # Relative tolerance for comparing log densities that should agree to rounding: the
 # recomputed constrained log joint against the chain's stored `logjoint`, and the

@@ -16,8 +16,8 @@ One pull request each, in this order.
 - [x] 2. Spike: chain to unconstrained draws to evidence on three conjugate Turing models (section 4)
 - [x] 3. Evidence layer: proposal, iteration, NSE, diagnostics (section 3)
 - [x] 4. Turing extension and extraction suite (section 4)
-- [ ] 5. Comparison layer: `bayesfactor`, `posterior_probabilities`, Savage-Dickey (sections 2, 5)
-- [ ] 6. Default tests: t, proportion, correlation, with R fixtures (section 6)
+- [x] 5. Comparison layer: `bayesfactor`, `posterior_probabilities`, Savage-Dickey (sections 2, 5)
+- [x] 6. Default tests: t, proportion, correlation, with R fixtures (section 6)
 - [ ] 7. Docs and README usage
 - [ ] 8. Release: delete this file, check the registration list in section 8
 
@@ -41,14 +41,20 @@ estimates.
 
 Hard dependencies: `LinearAlgebra`, `Random`, `Statistics`, Distributions `0.25`,
 LogDensityProblems `2`, LogExpFunctions `0.3, 1`, MCMCDiagnosticTools `0.3.15`, QuadGK `2`,
-HypergeometricFunctions `0.3`, SpecialFunctions `2`. Each is added in the pull request whose
-code first uses it. Milestone 3 added `LinearAlgebra`, `Random`, `Statistics` (compat `1`),
+SpecialFunctions `2`. Each is added in the pull request whose code first uses it.
+Milestone 3 added `LinearAlgebra`, `Random`, `Statistics` (compat `1`),
 LogDensityProblems, LogExpFunctions and MCMCDiagnosticTools. With those bounds, Julia 1.10.14
 and 1.13.5 both resolve LogDensityProblems 2.2.1, LogExpFunctions 1.0.6 and
 MCMCDiagnosticTools 0.3.20, and the core tests also pass on 1.10.14 with
-MCMCDiagnosticTools 0.3.15 **[O]**. Test-only: StableRNGs `1`, Distributions `0.25`
-(posterior sampling and reference densities), SpecialFunctions `2` (log-gamma in reference
-values).
+MCMCDiagnosticTools 0.3.15 **[O]**. Milestone 5 added Distributions (`UnivariateDistribution`,
+`logpdf` and `extrema` for the Savage-Dickey prior). Milestone 6 added QuadGK (the quadrature
+of all three default tests; 2.11.3 resolved) and SpecialFunctions (`logbeta`; 2.9.2).
+HypergeometricFunctions `0.3` was planned for the correlation test and is not a dependency:
+its `_₂F₁` is inaccurate or fails over part of the range the test accepts, and the test uses
+Euler's integral with QuadGK instead (section 6). Test-only: StableRNGs `1`, Distributions
+`0.25` (posterior sampling and reference densities), SpecialFunctions `2` (log-gamma in
+reference values), QuadGK `2` (BigFloat reference quadratures) and TOML `1` (the R
+fixtures).
 
 - MCMCDiagnosticTools gives `ess` (bridge weights), `mcse` (NSE, Savage-Dickey) and `rhat`.
   Releases before 0.3.15 are not used because 0.3.0 accepts only 3-d arrays **[R: v0.3.0
@@ -58,7 +64,7 @@ values).
   L226-227, src/utils.jl L197-215]**. `ess(x; kind = :basic)`, `mcse(x; kind =
   Statistics.mean)` (which is `std / √ess`, src/mcse.jl L45-51) and `rhat(x; kind = :rank)`
   return `Float64` values as described **[O]**.
-- HypergeometricFunctions and SpecialFunctions are for the correlation test only.
+- QuadGK is for the default tests and SpecialFunctions for the correlation test only.
 
 Weak dependencies: DynamicPPL `0.42.14` and FlexiChains `0.6, 0.7`, with one extension,
 `BayesFactorsFlexiChainsExt = ["DynamicPPL", "FlexiChains"]`, added in milestone 4. FlexiChains
@@ -135,28 +141,53 @@ NSE's second significant digit.
 ### Comparison
 
 ```julia
-bayesfactor(e1, e2) -> BayesFactor          # logbf(bf), nse(bf), inv(bf)
+bayesfactor(e1, e2; models = ("first", "second")) -> BayesFactor   # logbf, nse, inv
 posterior_probabilities(es::NamedTuple; prior = nothing) -> ModelProbabilities
 savagedickey(draws, prior::UnivariateDistribution, θ0;
-             support = extrema(prior), bandwidth = :silverman) -> BayesFactor
-savagedickey(draws, prior_draws::AbstractVector, θ0; support, bandwidth)
+             support = extrema(prior), bandwidth = :silverman, warn = true,
+             nse_limit = 0.1, kish_limit = 30, smoothing_limit = 8) -> SavageDickeyEstimate
+savagedickey(draws, prior_draws, θ0; support, bandwidth = :silverman,
+             prior_bandwidth = :silverman, kwargs...) -> SavageDickeyEstimate
 ```
 
 Both propagation formulas assume independent evidence estimates, which holds when each comes
 from its own chains and its own proposal draws. The docstrings say so.
 
-- Bayes factor: `log BF₁₂ = ℓ̂₁ − ℓ̂₂` with `nse = √(nse₁² + nse₂²)`. `show` prints the log
-  Bayes factor ± NSE and the Bayes factor with the interval `exp(log BF ± 1.96·nse)`,
-  labelled as numerical error. Beyond the `Float64` range it prints a power of ten.
-- Model probabilities: `pₖ = softmax(ℓ̂ₖ + log πₖ)` with the first-order delta method,
-  `Var(pₖ) = pₖ² [(1 − pₖ)² nseₖ² + Σ_{j≠k} pⱼ² nseⱼ²]`. A warning fires when any NSE exceeds
-  0.5.
+- Types: `AbstractBayesFactor` with `logbf`, `nse`, `inv` and the fields `models` (the two
+  names, numerator first) and `label` (what was computed; may be empty). `BayesFactor` holds
+  `logbf`, `nse`, `abserr`, `models`, `label`. `SavageDickeyEstimate` (section 5) is the
+  other subtype, so the diagnostics stay on the result and `inv` keeps them. This mirrors
+  `AbstractEvidence`, `LogEvidence` and `BridgeEstimate`.
+- Bayes factor: `log BF₁₂ = ℓ̂₁ − ℓ̂₂` with `nse = √(nse₁² + nse₂²)`. A failed estimate
+  (`NaN`) is an `ArgumentError` that carries the `failure` of a `BridgeEstimate`; so is an
+  NSE that is `NaN` and a log evidence of `+Inf`. `−Inf` is allowed (log BF `±Inf`), but
+  both `−Inf` is an error.
+- `show` prints the log Bayes factor ± NSE (rounded as for the log evidence) and the Bayes
+  factor with the interval `exp(log BF ± 1.96·nse)`, labelled `95% numerical error`, to
+  enough digits to show the error. Beyond `|log BF| = 700` it prints a power of ten,
+  mantissa and exponent from `log BF / log 10`, checked against `BigFloat` at ±5000, 800 and
+  −1e5. With `nse = 0` there is no interval; `abserr > 0` adds a `deterministic error` line.
+- Model probabilities: `pₖ = softmax(ℓ̂ₖ + log πₖ)` in log space, so shifts of ±1e5 change
+  nothing. First-order delta method, `Var(pₖ) = pₖ² [(1 − pₖ)² nseₖ² + Σ_{j≠k} pⱼ² nseⱼ²]`:
+  checked by differentiating `softmax` (`∂pₖ/∂xⱼ = pₖ(δₖⱼ − pⱼ)`) and by simulation, where
+  NSEs of 0.05 to 0.15 give the simulated standard deviations to 2%; with one NSE of 0.8 the
+  formula overstates them by 13% **[O]**. `1 − pₖ` is summed from the other probabilities.
+  A warning fires when any NSE exceeds 0.5. `prior`: `nothing` (equal), a named tuple with
+  the same names in any order, or a vector or tuple in model order; positive and finite,
+  normalised to sum to one (so weights are prior odds). Results: `p[:name]` and `p[i]` give
+  a probability; the fields `probabilities`, `nse`, `prior`, `logevidence` and
+  `logevidence_nse` are named tuples, so `p.nse.name` and `p.nse[i]` both work.
 - `BayesFactor` keeps Monte Carlo error in `nse` and quadrature error in `abserr`.
+- For milestone 6: build results with `BayesFactor(logbf; abserr, label)`, which defaults to
+  `nse = 0` and `models = ("alternative", "null")`, with a label such as `"JZS t-test,
+  one-sample, rscale = 0.7071"`. `logbf` may be `±Inf` but not `NaN`; there is no failure field,
+  so a quadrature that fails must throw. The constructor is documented in the type's
+  docstring but not advertised to users.
 
 ```
 BayesFactor: alt over null
-  log BF: 3.214 ± 0.006 (NSE)
-  BF:     24.9  (24.6 to 25.2)
+  log BF: 3.214 ± 0.0058 (NSE)
+  BF:     24.9 (24.6 to 25.2, 95% numerical error)
 ```
 
 ### Default tests
@@ -167,10 +198,16 @@ ttestbf(x, y; paired = false, rscale = √2/2)     # two-sample (pooled variance
 ttestbf(; t, n1, n2 = 0, rscale = √2/2)          # from summary statistics
 proportionbf(y, n; p0 = 0.5, rscale = 1/2)
 correlationbf(x, y; rscale = 1/3)
+correlationbf(; r, n, rscale = 1/3)              # from summary statistics
 ```
 
 Each returns a `BayesFactor` (alternative over null) with `nse = 0`, `abserr` from the
-quadrature (0 for a closed form), and a label naming the test and scale.
+quadrature (all three use one; 0 only for an infinite result), and a label naming the test
+and scale: `"JZS t-test, one-sample, rscale = 0.7071"` (also `paired`, `two-sample`),
+`"proportion test, rscale = 0.5, p0 = 0.5"`, `"correlation test, rscale = 0.3333"`. The
+labels say `rscale` because `r` is also the sample correlation. The summary form of the
+correlation test takes `r` and `n`, as `ttestbf` takes `t`, `n1` and `n2`; the proportion test
+needs none, since `y` and `n` are already its summary statistics.
 
 ### End-to-end example for the README
 
@@ -531,56 +568,209 @@ normal-inverse-gamma regression with three coefficients and 30 observations, eac
 
 ## 5. Savage-Dickey
 
-`BF₁₀ = p(θ₀ | M₁) / p(θ₀ | y, M₁)`.
+`BF₁₀ = p(θ₀ | M₁) / p(θ₀ | y, M₁)`, returned as a `SavageDickeyEstimate`: `logbf`, `nse`,
+`failure`, `models = ("alternative", "null")`, `label`, `θ0`, `support`, `transform`,
+`logprior`, `logposterior`, `posterior` and `prior` (named tuples with `logdensity`, `nse`,
+`bandwidth`, `sensitivity`, `kish`, `ndraws`, `nchains`; `prior` is `nothing` for an exact
+prior) and `flags`.
 
 - Domain: a continuous prior and a null value strictly inside the support, where the prior
   density is finite and positive. A null on a boundary is an error that points to bridge
-  sampling two models.
-- Prior: a `UnivariateDistribution`, so the prior density is exact. A vector of prior draws
-  is accepted for derived quantities; then both log densities are estimated and their errors
-  combine in quadrature.
+  sampling two models; a null outside the support, a discrete prior, and a prior density of
+  0 or `Inf` at `θ₀` are errors.
+- Support: `extrema(prior)` is a sound default **[O: Distributions 0.25.136]**. It gives
+  closed endpoints, `(−Inf, Inf)`, `(0, Inf)`, `(0, 1)`, `(a, b)`, and for one-sided
+  truncation `(0.5, Inf)` or `(−Inf, 1)`, for `Pareto` `(xₘ, Inf)`, for a mixture the hull of
+  the components. `insupport(d, minimum(d))` is `true` for every one of them, so the check is
+  `lo < θ₀ < hi`, not `insupport`. Interior zero density (a mixture of `Uniform(0, 1)` and
+  `Uniform(2, 3)` at 1.5) and infinite density (a mixture with `Beta(0.5, 0.5)` at 0) occur
+  and are caught by `logpdf`. Draws on the boundary, as from a censored prior, are an error.
+- Prior: a `UnivariateDistribution`, so the prior density is exact. Draws are accepted for
+  derived quantities, as a vector or a `(draws, chains)` matrix, and then `support` is
+  required. Both log densities are estimated, each with its own bandwidth, and their NSEs
+  combine in quadrature, since the two sets of draws are independent.
 - Posterior density at one point: Gaussian kernel on the unconstrained scale (`log(θ − lo)`,
   `log(hi − θ)` or logit for bounded support), times the Jacobian at `θ₀`. Bandwidth
-  `h = 0.9·min(sd, IQR/1.34)·n^(−1/5)`; zero is an error. The kernel sum uses `logsumexp`.
-- NSE: `mcse(k)/mean(k)` with `kᵢ` the kernel values. It covers Monte Carlo error only.
-- Smoothing bias is reported separately: the change in `log f̂` between `h/2` and `2h`, and
-  the Kish effective number of draws under the kernel.
+  `h = 0.9·min(sd, IQR/1.34)·n^(−1/5)`, `n` the number of draws; zero (constant draws, or
+  more than half equal) is an error. A positive number overrides it. The kernel sum uses
+  `logsumexp`. `draws` may be a `(draws, chains)` matrix, and each chain needs 10 draws.
+- NSE: `mcse(k)/mean(k)` with `kᵢ` the kernel values, on the `(draws, chains)` layout. The
+  constants cancel because `mcse` is scale-equivariant: `1/h`, `1/√(2π)`, the factor
+  `exp(−max)` applied to avoid underflow, and the Jacobian, which is evaluated at `θ₀` only.
+  It covers Monte Carlo error only. With iid draws it is close to `1/√kish`. It is calibrated
+  while the Kish number is above about 40 (variance ratio 0.89 to 1.17, mean error within
+  2.2 SE, 400 replications per case), but when a handful of draws dominate it understates
+  the error: at a Kish number near 12 the mean error is −3.5 SE, near 1 to 5 the variance
+  ratio is 2 to 17 for iid draws and up to 10 for AR(1) draws **[O]**.
+- Smoothing bias is reported separately: `sensitivity = log f̂(h/2) − log f̂(2h)` and `kish`,
+  the Kish effective number of draws under the kernel. The bias grows as `h²` for small `h`,
+  so `sensitivity ≈ (1/4 − 4)·bias(h)` and the bias of `log f̂` at `h` is about
+  `−sensitivity/3.75`. Against the exact density of a
+  normal posterior, the estimate is 0.64 to 0.93 of the bias for `h` from 0.2 to 0.4 posterior
+  standard deviations; at `h = 0.8` it is only 0.3 two standard deviations out **[O]**. One
+  realisation of `sensitivity` is noisy, with standard deviation about 1.3 to 1.6 NSE.
+- Failure: no draw within 4 bandwidths of `θ₀` on the unconstrained scale. The kernel sum is
+  then the kernel's own tail, so `logbf` and `nse` are `NaN` with the distance in `failure`.
 - Validity, in the docstring: the same likelihood under the restriction; the nuisance prior
   under M₁ given `θ₀` equal to the prior under M₀; densities finite and positive at `θ₀`.
+
+Flags, each with a warning when `warn = true` **[O]**, from 200 replications per case:
+
+| Flag | Fires when | Default |
+|------|------------|---------|
+| `:nse` | NSE above `nse_limit` | 0.1, as for bridge sampling |
+| `:kish`, `:prior_kish` | Kish number below `kish_limit`, where the NSE stops being calibrated | 30 |
+| `:smoothing`, `:prior_smoothing` | `\|sensitivity\|` above `smoothing_limit` × that density's NSE and above 0.05: a bias of more than about twice the NSE | 8 |
+| `:failed` | no draw within 4 bandwidths | |
+
+- Healthy cases (normal at 0 to 2.5 SD from the mean with 4 × 250 and 4 × 1000 iid or AR(1)
+  draws; Beta on the logit scale; Gamma on the log scale, also near 0): the 99th percentile
+  of `|sensitivity|/NSE` is at most 5.2 and `:smoothing` never fired in 2400 runs. A bandwidth
+  of one posterior SD, and two modes of SD 0.3 at ±2 (null at a peak or between them), give
+  medians of 22 to 111 and fire in every run.
+- Prior draws and the rule-of-thumb bandwidth: the rule scales with each sample's own spread,
+  so a prior much wider than the posterior is no problem. Shape is: at the centre of a
+  Cauchy(0, 0.7) prior with 20000 draws the IQR-based bandwidth (0.13) is about twice too
+  wide for the peak, and the bias of the log prior density is −0.031 against an NSE of 0.014
+  (the NSE itself is calibrated), while `:prior_smoothing` fires on only 19% of the sets of
+  draws (30% with 100000 draws). Half the bandwidth gives bias −0.008 and NSE 0.021. The
+  default is kept, since a lower threshold would fire on healthy targets; the docstring
+  recommends the exact prior or half the bandwidth for heavy-tailed priors, and a test
+  documents the bias.
 
 ## 6. Default tests
 
 Default scales follow R's BayesFactor: √2/2 for the t-tests, 1/2 for the proportion test,
-1/3 for the correlation test.
+1/3 for the correlation test. R's named scales, observed by running each test with the name
+and with the number **[O]**: `"medium"`, `"wide"`, `"ultrawide"` are √2/2, 1, √2 for the
+t-tests; 1/2, √2/2, 1 for the proportion test; 1/3, √3/3, 1 for the correlation test.
 
 | Test | Prior | Bayes factor |
 |------|-------|--------------|
-| t | δ ~ Cauchy(0, r), as g ~ InvGamma(½, ½) | Rouder et al. (2009) eq. 1, inverted and with scale r: `∫₀^∞ (1 + N g r²)^(−½) [1 + t²/((1 + N g r²)ν)]^(−(ν+1)/2) (2π)^(−½) g^(−3/2) e^(−1/(2g)) dg ÷ (1 + t²/ν)^(−(ν+1)/2)` |
+| t | δ ~ Cauchy(0, r), as δ \| g ~ N(0, r²g), g ~ InvGamma(½, ½) | Rouder et al. (2009) eq. 1, inverted and with scale r: `∫₀^∞ (1 + N g r²)^(−½) [1 + t²/((1 + N g r²)ν)]^(−(ν+1)/2) (2π)^(−½) g^(−3/2) e^(−1/(2g)) dg ÷ (1 + t²/ν)^(−(ν+1)/2)` |
 | proportion | logit(p) ~ Logistic(logit p₀, r) | `∫ Binomial(y; n, logistic(λ)) Logistic(λ; logit p₀, r) dλ ÷ Binomial(y; n, p₀)` |
-| correlation | ρ ~ stretched Beta(1/κ, 1/κ) on (−1, 1) | Ly et al. (2016) eq. 27: `2^(1−2/κ) √π / B(1/κ, 1/κ) · Γ((n + 2/κ − 1)/2) / Γ((n + 2/κ)/2) · ₂F₁((n−1)/2, (n−1)/2; (n + 2/κ)/2; r²)` |
+| correlation | ρ ~ stretched Beta(1/κ, 1/κ) on (−1, 1), κ = r | Ly et al. (2016) eq. 27: `2^(1−2/κ) √π / B(1/κ, 1/κ) · Γ((n + 2/κ − 1)/2) / Γ((n + 2/κ)/2) · ₂F₁((n−1)/2, (n−1)/2; (n + 2/κ)/2; r²)` |
 
 `N = n`, `ν = n − 1` one-sample or paired; `N = n₁n₂/(n₁ + n₂)`, `ν = n₁ + n₂ − 2` two-sample.
 
-Numerics:
+Each formula checked **[O]**:
 
-- t-test: integrate over `log g`, with the Jacobian term, and give `quadgk` a breakpoint at
-  the integrand's mode. Centre the log integrand on its maximum before exponentiating.
-  `abserr` on the log scale is error/value.
-- Proportion: log-logistic probabilities throughout; `y = 0` and `y = n` are test cases.
-- Correlation: log-gamma and log-beta from SpecialFunctions, never a raw gamma ratio, which
-  overflows at n = 500; `_₂F₁` from HypergeometricFunctions **[R: v0.3.31, exported at
-  L5]**. `|r| = 1` needs a stated policy.
+- t: with `r` inside `1 + N g r²` and these `N` and `ν`, the formula matches R's `ttestBF`
+  (one-sample with `μ0` of 0, 0.5 and −1, paired, two-sample with unequal groups) and
+  `ttest.tstat` on every fixture where R is right (section 7), and an independent `BigFloat`
+  quadrature of the same integral over `g`.
+- Proportion: the logistic prior on the log-odds centred at `logit(p₀)` with scale `r`
+  matches `proportionBF` on all 240 fixtures, `p₀` from 0.01 to 0.9, `y = 0` and `y = n`,
+  `n` up to 1e5. At `p₀ = ½`, `r = 1` it gives the closed form `2ⁿ B(y + 1, n − y + 1)`.
+- Correlation: eq. 27 with `κ = rscale` matches `correlationBF` on all 293 fixtures where R
+  returns a value; `κ = 1/rscale` does not (0.092 against −0.671 on the first probe). R
+  evaluates the same series, `genhypergeo_series_pos(U = c((n − 1)/2, (n − 1)/2), L = (n +
+  2/kappa)/2, z = r^2, ..., maxiter = 2000)` **[R: BayesFactor 0.9.12-4.8, `.bf10Exact`,
+  read with `deparse`]**. Eq. 27 also agrees to 3e-15 with first principles: the prior
+  integrated against the ρ-dependence of the exact density of `r`,
+  `(1 − ρ²)^((n−1)/2) ∫₀^∞ (cosh w − ρr)^(−(n−1)) dw`.
 
-R calls for the fixtures (BayesFactor 0.9.12-4.8 on CRAN):
+Numerics, as implemented:
 
-- `ttestBF(x = x, mu = 0, rscale = r)`, `ttestBF(x = x, y = y, paired = TRUE, rscale = r)`,
+- Each log Bayes factor is `log ∫ exp(f)` over the real line, by `quadgk` with `rtol =
+  1e-12` in `z = (u − m)/s`, where `m` is the highest mode of `f` and `s = 1/√(−f″(m))`,
+  with a breakpoint at every mode and `f − f(m)` exponentiated. An integral that is not
+  finite and positive, or an estimated relative error above 1e-8, throws an
+  `ErrorException`: there is no failure field. One concrete integrand type serves all three
+  tests, so `quadgk` compiles once, and the module runs each test once while it is
+  precompiled: the first call takes 1.0 s for the t-test and 0.03 s for the others, against
+  4.1 s and 0.75 s before **[O: Julia 1.10.14]**.
+- `abserr` is the quadrature's relative error estimate `E/I` (the error of the log) plus
+  `4 eps` times the sum of the absolute values of the terms that make up the log integrand
+  at the mode and the constants. With `rtol = 1e-12`, `quadgk` reports `E/I` of 5e-13 to
+  1e-12 while the actual error of moderate log Bayes factors is about 1e-15: the
+  Gauss-Kronrod difference it reports bounds the Gauss rule, not the Kronrod value it
+  returns. `E/I` alone was below the actual error by up to 9 times (t), 33 times
+  (proportion) and 2 times (correlation), where rounding in large terms dominates: `y log p₀`
+  at n = 1e5, log Bayes factors of 1e5. With the rounding term the actual error is at most
+  0.14 of `abserr` over the 808 cases below, and `abserr` stays below 1e-11 relative to the
+  log Bayes factor **[O]**.
+- t-test: over `u = log g`, Jacobian included, with `x = t²/ν` and `s = u + log(N r²)`:
+  `h(u) = −log1pexp(s)/2 + (ν + 1)/2 · log1pexp(q) − log(2π)/2 − u/2 − e^(−u)/2`, the
+  denominator folded in through `q = log x − log1pexp(−s) − log1pexp(log x − log1pexp(s))`,
+  so that `h` is finite for every finite `t`. The integrand is bimodal for small `ν` with
+  large `t` or a small scale **[O]**: a prior mode near `g = 1` and a likelihood mode at
+  large `g` (for example `t ≥ 5` with `n ≤ 10` at `r = 0.05`, `t = 300` with `n = 10` at
+  `r = √2/2`); a breakpoint at one mode is not enough. Every stationary point lies in
+  `(−log 2, log(1 + (ν + 1)x/(N r²)))`: below it `h′ > −1 + e^(−u)/2 > 0`, above it
+  `h′ < −1/2 + e^(−u)(1 + (ν + 1)x/(N r²))/2 < 0`. The code scans that interval in steps of
+  at most 0.05 (at most 4000 points), bisects each sign change of `h′` from + to −, and
+  makes every local maximum a breakpoint.
+- Proportion: `y(log σ(λ) − log p₀) + (n − y)(log σ(−λ) − log(1 − p₀))` plus the logistic
+  log density, with `log σ` from `log1pexp`; a zero count contributes 0, never `0 · (−Inf)`.
+  The log integrand is concave, so its one mode is found by bisection.
+- Correlation: HypergeometricFunctions 0.3.31 was checked against `BigFloat` over n from 3
+  to 1e6, r from 0 to 1 − 1e-12, κ from 0.05 to 30 **[O]**. `_₂F₁(a, a, c, r²)` with the
+  default method returns `NaN` for every n ≥ 500 with r ≥ 0.9 (past its radius it applies
+  Euler's transformation and then a `1 − z` transformation whose `gamma(c)` overflows for
+  c > 171), `Inf` at n = 100, r = 1 − 1e-8, and is off by up to 1.6e-9 relative at κ = 0.1,
+  n = 20 to 50, r = 0.9. `method = :positive`, the plain Maclaurin series, needs about
+  `1/(1 − r²)` terms and did not finish within 5 minutes at r = 1 − 1e-8 when `c` is close
+  to `2a` (n near 2/κ + 2). So the code uses Euler's integral with `quadgk`, on the form that
+  stays bounded as `r² → 1`: `₂F₁(a, a; c; z)` itself when `c > 2a` (n < 2/κ + 2), otherwise
+  `(1 − z)^(c − 2a) ₂F₁(c − a, c − a; c; z)`; either way `₂F₁(β, β; c; z)` with
+  `β = min(a, c − a)`, and with `t = logistic(w)` the log integrand
+  `−(c − β) log1pexp(w) − β log(1 − z + e^(−w))` is concave. `1 − r²` is formed as
+  `(1 − |r|)(1 + |r|)`. Gamma ratios go through `logbeta`: `log Γ(c − ½)/Γ(c) = log B(c − ½,
+  ½) − log √π`. A difference of two `loggamma` values loses 4.5e-7 at c = 1e6; `logbeta` is
+  within 1.1e-13 of `BigFloat` **[O]**.
+- The Bayes factor overflows `Float64` but its log stays accurate: `t = 50` with n = 5000
+  (log BF 1013), 9000 successes in 10000 (3674), r = 0.99 with n = 2000 (3898), r = 0.999999
+  with n = 1e6. `t = 40` with n = 5000 gives log BF 689.6, just inside the range. BF₁₀
+  cannot underflow in these tests: at the null value it is of order `1/√n`.
+
+Accuracy against independent `BigFloat` evaluations (t: eq. 1 integrated over `g` at 128
+bits; proportion: the integral over `λ` at 128 bits; correlation: the series of eq. 27
+summed directly) **[O]**: 384 t cases (t 0 to 300, n 2 to 1e5, one- and two-sample, r 0.2 to
+√2), 144 proportion cases (n 1 to 1e5, `y = 0` and `y = n`, p₀ 0.1 to 0.97, r 0.1 to 3) and
+280 correlation cases (|r| 0 to 0.999, n 3 to 2000, κ 0.1 to 3). Largest errors 7.3e-12,
+5.8e-11 and 9.1e-13, at log Bayes factors of about 1e5, 2.3e5 and 6e3, where one Float64
+spacing is 1.5e-11, 2.9e-11 and 9.1e-13; below 1e-13 at moderate magnitudes.
+
+Input policy, each case tested; an error is an `ArgumentError` that says why unless stated:
+
+| Input | Result |
+|-------|--------|
+| t-test, one-sample or paired, n < 2 | error |
+| t-test, two-sample, an empty group or fewer than 3 in all | error. One observation in a group is accepted (ν ≥ 1); R refuses it |
+| proportion, n < 1 | error. R returns 1.75e-9 for n = 0 instead of 0 |
+| correlation, n < 3 | error, as in R |
+| constant data: `allequal(x)` one-sample, both groups two-sample, differences paired, `x` or `y` correlation | error. Tested with `allequal`, not a zero standard deviation: `fill(0.1, 3)` has a mean that is not 0.1 and would give t ≈ 1e16 |
+| `NaN`, `±Inf` or `missing` in the data | error naming the problem |
+| `x` and `y` of different lengths (paired, correlation) | `DimensionMismatch` |
+| t = ±Inf | `logbf = Inf`, the limit as \|t\| → ∞, `abserr = 0`; R errors ("data are essentially constant") |
+| t `NaN`, μ0 not finite | error |
+| \|r\| = 1 | the limit as \|r\| → 1: finite for n < 2/κ + 2 (`₂F₁(a, a; c; 1) = Γ(c)Γ(c − 2a)/Γ(c − a)²`), `Inf` from there on; R returns `NA` |
+| \|r\| > 1, r `NaN` | error |
+| y = 0, y = n | ordinary finite results |
+| p₀ ≤ 0, p₀ ≥ 1, `NaN` | error: `logit(p₀)`, the prior's centre, is infinite. R errors too |
+| `rscale` ≤ 0, `Inf`, `NaN` | error. R warns and fails in `integrate` |
+| non-integer counts (`n1`, `n2`, `y`, `n`) | error |
+
+This settles the open question on `|r| = 1`.
+
+R calls for the fixtures (BayesFactor 0.9.12-4.8 on CRAN), as run **[O]**:
+
+- `ttestBF(x = x, mu = mu, rscale = r)`, `ttestBF(x = x, y = y, paired = TRUE, rscale = r)`,
   `ttestBF(x = x, y = y, rscale = r)`, `proportionBF(y, N, p, rscale = r)` and
-  `correlationBF(y, x, rscale = r)`: values through `extractBF(bf, logbf = TRUE)`.
+  `correlationBF(y, x, rscale = r)`: values through `extractBF(bf, logbf = TRUE)`, which
+  returns a data frame with columns `bf` (natural log), `error`, `time` and `code`, and no
+  method. The fixture's `method` for these is the model type, `bf@numerator[[1]]@type`
+  (`"JZS"`, `"logistic"`, `"Jeffreys-beta*"`).
 - `ttest.tstat(t, n1, n2, rscale = r, simple = FALSE)` for a grid. It returns a list with
-  `bf` (log scale), `properror` and `method`, read directly.
-- R's correlation series stops at 2000 terms and returns `NA` when it has not converged, for
-  example at n = 500, r = 0.95. The generator records those as failures. Over that range the
-  reference is a direct `BigFloat` summation of the series.
+  `bf` (natural log), `properror` and `method` (`"quadrature"`), read directly.
+- R's correlation series stops at 2000 terms and returns `NA` with the warning "Series not
+  converged" much more widely than assumed before: at r = 0.99 from n = 20, at r = 0.95
+  from n = 500, at |r| ≥ 0.9 at n = 2000, and at n ≥ 3 with collinear data. The generator
+  records those as failures, with R's message; the reference is a direct `BigFloat`
+  summation of the series.
+- R's `error` is not a usable accuracy measure: 7e-18 where its value is off by 0.043, and
+  18088 for a proportion that is right to 1e-8 (`y = 1`, `n = 1`, `p₀ = 0.01`, `r = 0.2`).
 
 ## 7. Testing
 
@@ -631,7 +821,31 @@ Tolerances:
 
   The same on 1000 other seeds, first halves: iid 0.89 and 0.74, AR(1) 1.06 and −0.29, so
   the −2.23 is chance, not bias.
-- Savage-Dickey: Monte Carlo error and smoothing bias are tested separately.
+- Bayes factor NSE: 200 replications of two independent bridge estimates (the two-parameter
+  skew target above and a two-parameter t₅, iid 4 × 500 draws each): variance ratio 1.02,
+  mean error −0.54 SE, RMS NSE 0.025 **[O]**.
+- Savage-Dickey: Monte Carlo error and smoothing bias are tested separately. The NSE is
+  calibrated against the expected kernel estimate at each replication's own bandwidth (for a
+  normal posterior the `N(m, s² + h²)` density, for the Beta case quadrature on the logit
+  scale), which removes the bias, over 200 replications **[O]**:
+
+  | Posterior, draws | Variance ratio | Mean error / SE | RMS NSE |
+  |------------------|----------------|-----------------|---------|
+  | normal, iid 4 × 500 | 0.91 | 2.79 | 0.040 |
+  | normal, AR(1) ϕ = 0.9, 4 × 1000 | 1.15 | −0.19 | 0.058 |
+  | Beta(9, 16), logit scale, iid 4 × 500 | 0.88 | −0.58 | 0.042 |
+
+  On 1000 other seeds the first row gives 1.03 and −0.85, so the 2.79 is chance. The bias
+  tests use 500000 draws and fixed bandwidths against the exact smoothed density, a tail null
+  and a small sample (mean `|sensitivity|` 0.056 at the centre with 4 × 1000 draws, 0.24 at
+  2.5 SD, 0.18 with 4 × 50 draws), and the Cauchy prior above. Exact posterior densities:
+  normal mean (unbounded), Beta-binomial (logit), Gamma-Poisson (log, and negated for an
+  upper bound).
+- Three routes to one Bayes factor: normal data with unknown mean and variance, M₁ with
+  `μ | σ² ~ N(0, σ²)` and `σ² ~ InvGamma(2, 2)`, M₀ with `μ = 0` and `σ² ~ InvGamma(2.5, 2)`,
+  the conditional prior, so that Savage-Dickey is exact. Closed form 0.3829; `bayesfactor` of
+  two bridge estimates 0.3712 ± 0.0049; Savage-Dickey on the μ draws with the marginal t
+  prior 0.309 ± 0.076 **[O]**.
 - Fixtures: `|log BF − R| ≤ 1e-6`. A fixture that fails is compared with a `BigFloat`
   reference; if Julia matches that and R does not, the fixture is flagged in the file with
   the reason and excluded. R's `error` and `method` are stored as metadata only.
@@ -642,6 +856,41 @@ Tolerances:
 Fixtures live in `test/fixtures/bayesfactor_r.toml`, read with the `TOML` standard library.
 A header records the R version, the BayesFactor version and the date. `test/fixtures/generate.R`
 is run by hand.
+
+As built (milestone 6) **[O]**:
+
+- The file has R 4.5.3, BayesFactor 0.9.12-4.8, and three tables, `ttest`, `proportion` and
+  `correlation`. Each fixture has an `id`, the R function in `source`, its inputs (and the
+  data when the call took data), and `status`. `"ok"` carries R's `logbf`, `error` and
+  `method`; `"failure"` carries `r_said`, R's error or `NA` with its warnings, and no value.
+  A flagged fixture adds `flagged = true`, `flag_reason` and `reference_logbf`, the
+  `BigFloat` value. The generator uses no random numbers (data come from fixed formulas),
+  so a rerun gives the same file apart from the date. Flags are listed in the generator, keyed
+  by `id`. The tests check that every `ok` value is finite and every failure has a message.
+- 1224 fixtures: 660 t (560 `ttest.tstat`, 60 one-sample, 20 paired and 20 two-sample
+  `ttestBF`), 240 proportion, 324 correlation (data recorded for n ≤ 50). 1161 have a value
+  from R; 1041 are compared with R, 120 are flagged, and 63 are failures: 32 two-sample
+  `ttest.tstat` calls with a group of one ("not enough observations") and 31 correlations
+  where the series did not converge.
+- Largest `|Julia − R|` over the compared fixtures: t 8.1e-7 (`t = 8`, n = 2, r = √2), so
+  1e-6 holds with little room; proportion 8.1e-9; correlation 1.8e-11.
+- The 120 flagged fixtures are all `ttest.tstat`: R is off by 3.6e-6 to 0.043, Julia is within
+  4.5e-13 of a 128-bit quadrature over `g`. 94 are at `t = ±40` and `t = 20`, at every scale
+  (0.05 to √2) and most sample sizes; 4 at `t = 300`; the other 22 at n = 1e5 with `t` from
+  0.5 to 8. Three are recomputed in `BigFloat` in the tests; all are compared with the stored
+  reference to 1e-10. The 63 failures are compared with `BigFloat` instead: within 4.4e-16
+  (t) and 9.1e-13 (correlation).
+- `BigFloat` cases in the tests: 5 t, 5 proportion, 4 correlation to 1e-10, each also within
+  its `abserr`; the proportion closed form above for several (y, n); the |r| = 1 closed form
+  for the correlation; eq. 27 against the density of `r` to 1e-9. The wider sweeps of
+  section 6 (808 cases) were run once and are not in the suite.
+- Bridge sampling end-to-end: the two t-test models are sampled from their exact posteriors
+  and `bayesfactor` of the two bridge estimates matches `ttestbf` within `5·nse + 0.01`
+  (prototype: difference 0.0025, NSE 0.003). Both models put the improper prior `1/σ²` on
+  the variance; its constant is the same in both and cancels in the ratio, so each evidence
+  is computed as if the prior were that density.
+- The milestone adds 212 tests and 17 to 19 s to `Pkg.test()` on Julia 1.10 (74 s before,
+  91 s and 93 s in two runs after); 92 s on Julia 1.13.
 
 ## 8. Repository, CI and registration
 
@@ -707,7 +956,7 @@ negative binomial models.
 
 | Question | Current answer |
 |----------|----------------|
-| FlexiChains 0.7 in compat | Only if the upgrade-based CI job passes |
-| Models that need thread-safe evaluation | Rejected in v0.1 |
-| Policy for `|r| = 1` in the correlation test | Undecided |
+| FlexiChains 0.7 in compat | Kept: the upgrade-based job passes (section 4) |
+| Models that need thread-safe evaluation | Rejected in v0.1 (section 4) |
+| Policy for `|r| = 1` in the correlation test | The limit as `|r| → 1` (section 6) |
 | Diagnostic thresholds | Evidence layer set in milestone 3 (section 3); Savage-Dickey in milestone 5 |
