@@ -21,7 +21,8 @@ One pull request each, in this order.
 - [x] 7. Docs and README usage
 - [x] 8. Textbook data sets in the R fixtures (section 7)
 - [x] 9. Cross-check of the evidence layer against R's bridgesampling (section 7)
-- [ ] 10. Release: delete this file, check the registration list in section 8
+- [x] 11. Review fixes: default tests
+- [ ] 13. Release: delete this file, check the registration list in section 8
 
 After the release, in other repositories: a companion script and a lecture section for
 `storopoli/Bayesian-Statistics`, and a blog post (section 9).
@@ -206,9 +207,9 @@ correlationbf(; r, n, rscale = 1/3)              # from summary statistics
 ```
 
 Each returns a `BayesFactor` (alternative over null) with `nse = 0`, `abserr` from the
-quadrature (all three use one; 0 only for an infinite result), and a label naming the test
-and scale: `"JZS t-test, one-sample, rscale = 0.7071"` (also `paired`, `two-sample`),
-`"proportion test, rscale = 0.5, p0 = 0.5"`, `"correlation test, rscale = 0.3333"`. The
+quadrature and rounding (0 only for an infinite result; the correlation test at r = 0 needs
+no quadrature), and a label naming the test and scale: `"JZS t-test, one-sample, rscale =
+0.7071"` (also `paired`, `two-sample`), `"proportion test, rscale = 0.5, p0 = 0.5"`, `"correlation test, rscale = 0.3333"`. The
 labels say `rscale` because `r` is also the sample correlation. The summary form of the
 correlation test takes `r` and `n`, as `ttestbf` takes `t`, `n1` and `n2`; the proportion test
 needs none, since `y` and `n` are already its summary statistics.
@@ -659,7 +660,7 @@ t-tests; 1/2, √2/2, 1 for the proportion test; 1/3, √3/3, 1 for the correlat
 |------|-------|--------------|
 | t | δ ~ Cauchy(0, r), as δ \| g ~ N(0, r²g), g ~ InvGamma(½, ½) | Rouder et al. (2009) eq. 1, inverted and with scale r: `∫₀^∞ (1 + N g r²)^(−½) [1 + t²/((1 + N g r²)ν)]^(−(ν+1)/2) (2π)^(−½) g^(−3/2) e^(−1/(2g)) dg ÷ (1 + t²/ν)^(−(ν+1)/2)` |
 | proportion | logit(p) ~ Logistic(logit p₀, r) | `∫ Binomial(y; n, logistic(λ)) Logistic(λ; logit p₀, r) dλ ÷ Binomial(y; n, p₀)` |
-| correlation | ρ ~ stretched Beta(1/κ, 1/κ) on (−1, 1), κ = r | Ly et al. (2016) eq. 27: `2^(1−2/κ) √π / B(1/κ, 1/κ) · Γ((n + 2/κ − 1)/2) / Γ((n + 2/κ)/2) · ₂F₁((n−1)/2, (n−1)/2; (n + 2/κ)/2; r²)` |
+| correlation | ρ ~ stretched Beta(1/κ, 1/κ) on (−1, 1), κ = r | Ly et al. (2016) eq. 25: `2^(1−2/κ) √π / B(1/κ, 1/κ) · Γ((n + 2/κ − 1)/2) / Γ((n + 2/κ)/2) · ₂F₁((n−1)/2, (n−1)/2; (n + 2/κ)/2; r²)` |
 
 `N = n`, `ν = n − 1` one-sample or paired; `N = n₁n₂/(n₁ + n₂)`, `ν = n₁ + n₂ − 2` two-sample.
 
@@ -672,48 +673,70 @@ Each formula checked **[O]**:
 - Proportion: the logistic prior on the log-odds centred at `logit(p₀)` with scale `r`
   matches `proportionBF` on all 240 fixtures, `p₀` from 0.01 to 0.9, `y = 0` and `y = n`,
   `n` up to 1e5. At `p₀ = ½`, `r = 1` it gives the closed form `2ⁿ B(y + 1, n − y + 1)`.
-- Correlation: eq. 27 with `κ = rscale` matches `correlationBF` on all 293 fixtures where R
+- Correlation: eq. 25 with `κ = rscale` matches `correlationBF` on all 293 fixtures where R
   returns a value; `κ = 1/rscale` does not (0.092 against −0.671 on the first probe). R
   evaluates the same series, `genhypergeo_series_pos(U = c((n − 1)/2, (n − 1)/2), L = (n +
   2/kappa)/2, z = r^2, ..., maxiter = 2000)` **[R: BayesFactor 0.9.12-4.8, `.bf10Exact`,
-  read with `deparse`]**. Eq. 27 also agrees to 3e-15 with first principles: the prior
+  read with `deparse`]**. Eq. 25 also agrees to 3e-15 with first principles: the prior
   integrated against the ρ-dependence of the exact density of `r`,
   `(1 − ρ²)^((n−1)/2) ∫₀^∞ (cosh w − ρr)^(−(n−1)) dw`.
 
 Numerics, as implemented:
 
 - Each log Bayes factor is `log ∫ exp(f)` over the real line, by `quadgk` with `rtol =
-  1e-12` in `z = (u − m)/s`, where `m` is the highest mode of `f` and `s = 1/√(−f″(m))`,
-  with a breakpoint at every mode and `f − f(m)` exponentiated. An integral that is not
-  finite and positive, or an estimated relative error above 1e-8, throws an
-  `ErrorException`: there is no failure field. One concrete integrand type serves all three
-  tests, so `quadgk` compiles once, and the module runs each test once while it is
-  precompiled: the first call takes 1.0 s for the t-test and 0.03 s for the others, against
-  4.1 s and 0.75 s before **[O: Julia 1.10.14]**.
-- `abserr` is the quadrature's relative error estimate `E/I` (the error of the log) plus
-  `4 eps` times the sum of the absolute values of the terms that make up the log integrand
-  at the mode and the constants. With `rtol = 1e-12`, `quadgk` reports `E/I` of 5e-13 to
-  1e-12 while the actual error of moderate log Bayes factors is about 1e-15: the
-  Gauss-Kronrod difference it reports bounds the Gauss rule, not the Kronrod value it
-  returns. `E/I` alone was below the actual error by up to 9 times (t), 33 times
-  (proportion) and 2 times (correlation), where rounding in large terms dominates: `y log p₀`
-  at n = 1e5, log Bayes factors of 1e5. With the rounding term the actual error is at most
-  0.14 of `abserr` over the 808 cases below, and `abserr` stays below 1e-11 relative to the
-  log Bayes factor **[O]**.
+  1e-12`, with `f` centred on its highest mode before exponentiating. Breakpoints go at every
+  mode and, on each side of each mode, where `f` has fallen by 0.25, 1, 2, 4, …, 256 and
+  750 (a doubling step, then bisection); past the 750 drop the integrand underflows, so the
+  integral ends at the outermost such points. A narrow peak on a long plateau is then seen
+  however narrow it is. Milestone 11 added these: with breakpoints only at the modes and a
+  width from the curvature, `t = 1e6` with n = 2 was off by 0.42, and 2 of 100 at
+  `p₀ = 1e-15` by 1.07, each with an estimated error of 1e-12 **[O]**. The integral is
+  computed twice, all breakpoints with the 7-point Gauss-Kronrod rule and every other one
+  with the 9-point rule, one `quadgk` call per segment so that one method is compiled
+  whatever the number of breakpoints. An integral that is not finite and positive, or an
+  error estimate above 1e-8 relative, throws an `ErrorException`: there is no failure
+  field. The module runs each test once while it is precompiled: in a new session the first
+  call takes 1.0 s, whichever test it is, and the other tests then 0.01 s or less, the same
+  before and after milestone 11 **[O: Julia 1.10.14]**.
+- `abserr` is the larger of the first pass's error estimate and the difference of the two
+  passes, relative to the integral (the error of the log), plus `4 eps` times the sum of the
+  absolute values of the terms of the log integrand, taken at the largest over the points
+  that carry the mass (breakpoints up to the drop of 64), and of the constants. The
+  correlation from data adds `n · 8 eps/√(1 − r²)` for the rounding of `1 − r²`.
+  `E/I` alone was below the actual error by up to 9 times (t), 33 times (proportion) and 2
+  times (correlation), where rounding in large terms dominates: `y log p₀` at n = 1e5, log
+  Bayes factors of 1e5. The scans in `test/defaulttests.jl` assert actual error ≤ `abserr`
+  against brute-force references (section 7).
+- Input types: every number is converted to `Float64` first and then validated, so a
+  `BigFloat` or `Rational` gives the answer for the stored double, and a value outside the
+  `Float64` range is an error rather than `Inf` or 0. The one exception is the summary `r`
+  of the correlation test, whose `1 − r²` is computed at the input's own precision.
 - t-test: over `u = log g`, Jacobian included, with `x = t²/ν` and `s = u + log(N r²)`:
   `h(u) = −log1pexp(s)/2 + (ν + 1)/2 · log1pexp(q) − log(2π)/2 − u/2 − e^(−u)/2`, the
   denominator folded in through `q = log x − log1pexp(−s) − log1pexp(log x − log1pexp(s))`,
-  so that `h` is finite for every finite `t`. The integrand is bimodal for small `ν` with
-  large `t` or a small scale **[O]**: a prior mode near `g = 1` and a likelihood mode at
-  large `g` (for example `t ≥ 5` with `n ≤ 10` at `r = 0.05`, `t = 300` with `n = 10` at
-  `r = √2/2`); a breakpoint at one mode is not enough. Every stationary point lies in
-  `(−log 2, log(1 + (ν + 1)x/(N r²)))`: below it `h′ > −1 + e^(−u)/2 > 0`, above it
-  `h′ < −1/2 + e^(−u)(1 + (ν + 1)x/(N r²))/2 < 0`. The code scans that interval in steps of
-  at most 0.05 (at most 4000 points), bisects each sign change of `h′` from + to −, and
-  makes every local maximum a breakpoint.
-- Proportion: `y(log σ(λ) − log p₀) + (n − y)(log σ(−λ) − log(1 − p₀))` plus the logistic
-  log density, with `log σ` from `log1pexp`; a zero count contributes 0, never `0 · (−Inf)`.
-  The log integrand is concave, so its one mode is found by bisection.
+  with `log x` from `log |t|`, so that `h` is finite for every finite `t` (`t = 1e300`
+  included). `N` and `ν` are `Float64`, so `n₁n₂` cannot overflow. The integrand is bimodal
+  for small `ν` with large `t` or a small scale **[O]**: a prior mode near `g = 1` and a
+  likelihood mode at large `g` (for example `t ≥ 5` with `n ≤ 10` at `r = 0.05`, `t = 300`
+  with `n = 10` at `r = √2/2`). Every stationary point lies in `(−log 2, log(1 + (ν +
+  1)x/(N r²)))`: below it `h′ > −1 + e^(−u)/2 > 0`, above it `h′ < −1/2 + e^(−u)(1 + (ν +
+  1)x/(N r²))/2 < 0`. The code scans that interval in steps of at most 0.05 (at most 4000
+  points), bisects each sign change of `h′` from + to −, and makes every local maximum a
+  breakpoint. `h′` is written as `(ν − 1)/2 · σ(s) − (ν + 1)/2 · σ(s)σ(−w) + σ(−s)(e^(−u) +
+  N r² − 1)/2`, `w = log x − log1pexp(s)`: the plain form cancels on the plateau that `h`
+  has for n = 2 and large `t`, and lost its sign there.
+- t-test from data: the statistic is computed from exact differences (`x − μ0`, the paired
+  differences, or each value minus the first, by TwoSum), scaled by a power of two and
+  centred, with the sums of squares in log space. So `ttestbf(c .* x)` and `ttestbf(x .+ b)`
+  with `μ0` moved accordingly give the result for `x`, to rounding, whenever the scaled or
+  shifted data are exact, the data may range from 1e-300 to 1e300, and data that are
+  constant compare with `==` (so `[0.0, -0.0, 0.0]` is constant).
+- Proportion: over `z = (λ − μ)/r`, `μ = log p₀ − log1p(−p₀)`: `y(−log1pexp(−λ) − log p₀) +
+  (n − y)(−log1pexp(λ) − log1p(−p₀)) − |z| − 2 log1pexp(−|z|)`, with `λ = μ + rz`; a zero
+  count contributes 0, never `0 · (−Inf)`. The logistic density in this form has no
+  `1 − tanh²` cancellation, and `z` keeps a scale of order 1 when `r` is tiny (1e-300
+  included). Subnormal `p₀` is accepted. The log integrand is concave, so its one mode is
+  found by bisection.
 - Correlation: HypergeometricFunctions 0.3.31 was checked against `BigFloat` over n from 3
   to 1e6, r from 0 to 1 − 1e-12, κ from 0.05 to 30 **[O]**. `_₂F₁(a, a, c, r²)` with the
   default method returns `NaN` for every n ≥ 500 with r ≥ 0.9 (past its radius it applies
@@ -725,22 +748,36 @@ Numerics, as implemented:
   stays bounded as `r² → 1`: `₂F₁(a, a; c; z)` itself when `c > 2a` (n < 2/κ + 2), otherwise
   `(1 − z)^(c − 2a) ₂F₁(c − a, c − a; c; z)`; either way `₂F₁(β, β; c; z)` with
   `β = min(a, c − a)`, and with `t = logistic(w)` the log integrand
-  `−(c − β) log1pexp(w) − β log(1 − z + e^(−w))` is concave. `1 − r²` is formed as
-  `(1 − |r|)(1 + |r|)`. Gamma ratios go through `logbeta`: `log Γ(c − ½)/Γ(c) = log B(c − ½,
-  ½) − log √π`. A difference of two `loggamma` values loses 4.5e-7 at c = 1e6; `logbeta` is
-  within 1.1e-13 of `BigFloat` **[O]**.
+  `−(c − β) log1pexp(w) − β log(1 − z + e^(−w))` is concave. `c − 2a` is `fma(−κ, a − ½,
+  1)/κ`, set to 0 when within `4 eps` of it, so that the boundary n = 2/κ + 2 is recognised
+  for the default κ = 1/3, whose double is not exactly 1/3. The constant is
+  `log B(c − ½, ½) − log B(1/κ, ½)`, by the duplication formula `B(α, α) = 2^(1−2α) B(α, ½)`,
+  checked against `BigFloat` to 1e-137 **[O]**; `logbeta` is within 1.1e-13 of `BigFloat`,
+  where a difference of two `loggamma` values loses 4.5e-7 at c = 1e6. At `r = 0` the result
+  is the constant, with no integral.
+- `1 − r²` is `log1p(−r²)` for `|r| < ½` and `log1p(−|r|) + log1p(|r|)` above. From data,
+  it is the squared residual of the unit centred `y` on the unit centred `x` (each scaled by
+  a power of two and centred twice), which keeps its relative accuracy as `|r| → 1`; below a
+  residual of 1e-3 it is computed exactly from the data as integers (`BigInt`), so exactly
+  collinear data give `|r| = 1` and nearly collinear data the right finite value. A summary
+  `r` within rounding of ±1 is used as given: `r = 1 − 1e-17` in `BigFloat` gives its own
+  answer, a `Float64` cannot.
 - The Bayes factor overflows `Float64` but its log stays accurate: `t = 50` with n = 5000
   (log BF 1013), 9000 successes in 10000 (3674), r = 0.99 with n = 2000 (3898), r = 0.999999
   with n = 1e6. `t = 40` with n = 5000 gives log BF 689.6, just inside the range. BF₁₀
   cannot underflow in these tests: at the null value it is of order `1/√n`.
 
 Accuracy against independent `BigFloat` evaluations (t: eq. 1 integrated over `g` at 128
-bits; proportion: the integral over `λ` at 128 bits; correlation: the series of eq. 27
+bits; proportion: the integral over `λ` at 128 bits; correlation: the series of eq. 25
 summed directly) **[O]**: 384 t cases (t 0 to 300, n 2 to 1e5, one- and two-sample, r 0.2 to
 √2), 144 proportion cases (n 1 to 1e5, `y = 0` and `y = n`, p₀ 0.1 to 0.97, r 0.1 to 3) and
 280 correlation cases (|r| 0 to 0.999, n 3 to 2000, κ 0.1 to 3). Largest errors 7.3e-12,
 5.8e-11 and 9.1e-13, at log Bayes factors of about 1e5, 2.3e5 and 6e3, where one Float64
 spacing is 1.5e-11, 2.9e-11 and 9.1e-13; below 1e-13 at moderate magnitudes.
+After milestone 11, a sweep run once against brute-force and `BigFloat` references: 162 t
+cases (n 2 to 300, t to 1e100, r 0.05 to 3), 196 proportion cases (n to 1000, p₀ 1e-300 to
+1 − 1e-12, r 1e-3 to 10) and 150 correlation cases (n 3 to 1000, r 0 to 1 − 1e-9, κ 1e-8
+to 5). None throws, and the actual error is at most 0.08, 0.12 and 0.71 of `abserr` **[O]**.
 
 Input policy, each case tested; an error is an `ArgumentError` that says why unless stated:
 
@@ -750,12 +787,15 @@ Input policy, each case tested; an error is an `ArgumentError` that says why unl
 | t-test, two-sample, an empty group or fewer than 3 in all | error. One observation in a group is accepted (ν ≥ 1); R refuses it |
 | proportion, n < 1 | error. R returns 1.75e-9 for n = 0 instead of 0 |
 | correlation, n < 3 | error, as in R |
-| constant data: `allequal(x)` one-sample, both groups two-sample, differences paired, `x` or `y` correlation | error. Tested with `allequal`, not a zero standard deviation: `fill(0.1, 3)` has a mean that is not 0.1 and would give t ≈ 1e16 |
+| constant data: `x` one-sample, both groups two-sample, differences paired, `x` or `y` correlation | error. Tested with `==` on the values (the differences exactly, by TwoSum), not a zero standard deviation: `fill(0.1, 3)` has a mean that is not 0.1 and would give t ≈ 1e16. Data not constant whose computed deviations all round to 0 are a separate error |
+| data, or `t`, `r`, `p₀`, `rscale`, that do not fit in `Float64` | error; other real types are converted to `Float64` first and then checked |
+| two-sample sizes with `n₁n₂` past `typemax(Int)` | ordinary results: `N` and `ν` are formed in `Float64`. A count that does not fit in `Int` is an error |
 | `NaN`, `±Inf` or `missing` in the data | error naming the problem |
 | `x` and `y` of different lengths (paired, correlation) | `DimensionMismatch` |
 | t = ±Inf | `logbf = Inf`, the limit as \|t\| → ∞, `abserr = 0`; R errors ("data are essentially constant") |
 | t `NaN`, μ0 not finite | error |
-| \|r\| = 1 | the limit as \|r\| → 1: finite for n < 2/κ + 2 (`₂F₁(a, a; c; 1) = Γ(c)Γ(c − 2a)/Γ(c − a)²`), `Inf` from there on; R returns `NA` |
+| \|r\| = 1 | the limit as \|r\| → 1: finite for n < 2/κ + 2 (`₂F₁(a, a; c; 1) = Γ(c)Γ(c − 2a)/Γ(c − a)²`), `Inf` from there on, the boundary taken within `4 eps` of `c − 2a = 0` (so n = 8 at κ = 1/3 gives `Inf`); R returns `NA`. Exactly collinear data give the same |
+| r = 0 | the constant alone, no integral |
 | \|r\| > 1, r `NaN` | error |
 | y = 0, y = n | ordinary finite results |
 | p₀ ≤ 0, p₀ ≥ 1, `NaN` | error: `logit(p₀)`, the prior's centre, is infinite. R errors too |
@@ -900,8 +940,20 @@ As built (milestone 6) **[O]**:
   (t) and 9.1e-13 (correlation).
 - `BigFloat` cases in the tests: 5 t, 5 proportion, 4 correlation to 1e-10, each also within
   its `abserr`; the proportion closed form above for several (y, n); the |r| = 1 closed form
-  for the correlation; eq. 27 against the density of `r` to 1e-9. The wider sweeps of
+  for the correlation; eq. 25 against the density of `r` to 1e-9. The wider sweeps of
   section 6 (808 cases) were run once and are not in the suite.
+- Milestone 11 asserts the fixture counts and unique ids, replaces the positivity checks of
+  the overflow cases with references, and adds scans against brute-force references (fixed
+  grids of 16-point Gauss-Legendre cells, summed in log space): t for n = 2, 3, 5 and 30 with
+  t from 1 to 1e8, proportion with p₀ from 0.1 to 1e-17, the correlation at c = 2a; each
+  within 1e-10 and within its `abserr`. Also closed forms at extreme statistics (n = 2 up to
+  t = `floatmax`, the uniform prior with p₀ down to the smallest subnormal, the small-scale
+  expansion `π²r²/6 · ((y − np₀)² − np₀(1 − p₀))` of the proportion test, Gauss's formula
+  near |r| = 1), sizes past the `Int` range of n₁n₂, scaled and shifted data, data within
+  rounding of a line against `BigInt` arithmetic, a narrow correlation prior and inputs of
+  other real types. Every new group fails on the code before the milestone except the
+  correlation plateau scan and the large-sample references. The default tests grow from 236
+  to 660 and from 27 s to 31 s; `Pkg.test()` from 976 to 1400 tests.
 - Bridge sampling end-to-end: the two t-test models are sampled from their exact posteriors
   and `bayesfactor` of the two bridge estimates matches `ttestbf` within `5·nse + 0.01`
   (prototype: difference 0.0025, NSE 0.003). Both models put the improper prior `1/σ²` on
