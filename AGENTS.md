@@ -7,16 +7,8 @@ Instructions for coding agents working in this repository.
 A Julia package: marginal likelihoods by bridge sampling, Bayes factors and posterior
 model probabilities, and default Bayesian tests.
 
-Scope, status and the technical specification live in `PLAN.md` while the package is
-being built. Read it before starting. Do not copy plan details into this file.
-
-## Keeping PLAN.md current
-
-- Every pull request that finishes, changes or drops a planned item updates `PLAN.md`
-  in the same pull request.
-- If the code and `PLAN.md` disagree, fix one of them in that pull request and say
-  which in the description.
-- The final pull request before the first release deletes `PLAN.md`.
+The manual in `docs/src` describes the method, the diagnostics and the API. Read
+`docs/src/method.md` before changing numerical code.
 
 ## Commands
 
@@ -96,10 +88,11 @@ produced by running R are fine as test fixtures.
 
 ## Git and pull requests
 
-- One branch and one pull request per milestone in `PLAN.md`. Do not push to `main`.
+- One branch and one pull request per change. Do not push to `main`.
 - Commit subjects are imperative and under 72 characters.
 - No AI attribution anywhere: no co-author trailers, no generated-by lines in commits,
   pull request descriptions, README or docs.
-- Do not create tags or releases. TagBot creates them after registration.
+- Do not create tags or releases unless the owner asks. After a version is registered,
+  TagBot creates them.
 - Do not post the Registrator comment. The owner does that.
 - Use the authenticated `gh` CLI for GitHub operations.

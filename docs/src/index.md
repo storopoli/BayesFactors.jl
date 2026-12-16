@@ -28,13 +28,12 @@ over the null.
 
 ## Installation
 
-The package is not yet in the General registry. Install it from GitHub, with Julia 1.10
-or later:
-
 ```julia
 using Pkg
-Pkg.add(url = "https://github.com/storopoli/BayesFactors.jl")
+Pkg.add("BayesFactors")
 ```
+
+It needs Julia 1.10 or later.
 
 The Turing support is a package extension. It loads when Turing (more precisely, DynamicPPL
 and FlexiChains) is loaded in the same session as BayesFactors, and is tested with Turing

@@ -1,17 +1,16 @@
 # BayesFactors.jl
 
-[![Docs](https://img.shields.io/badge/docs-dev-blue.svg)](https://storopoli.github.io/BayesFactors.jl/dev/)
+[![Stable docs](https://img.shields.io/badge/docs-stable-blue.svg)](https://storopoli.github.io/BayesFactors.jl/stable/)
+[![Dev docs](https://img.shields.io/badge/docs-dev-blue.svg)](https://storopoli.github.io/BayesFactors.jl/dev/)
 [![CI](https://github.com/storopoli/BayesFactors.jl/actions/workflows/CI.yml/badge.svg?branch=main)](https://github.com/storopoli/BayesFactors.jl/actions/workflows/CI.yml)
 
 BayesFactors.jl estimates a model's marginal likelihood from its posterior draws by bridge sampling, compares models with Bayes factors and posterior model probabilities, and has default Bayesian tests with the same priors as R's BayesFactor package.
 
 ## Installation
 
-The package is not registered yet. Install it from this repository:
-
 ```julia
 using Pkg
-Pkg.add(url = "https://github.com/storopoli/BayesFactors.jl")
+Pkg.add("BayesFactors")
 ```
 
 It needs Julia 1.10 or later.
@@ -125,7 +124,7 @@ These results have no Monte Carlo error, because each is a one-dimensional integ
 
 ## Documentation
 
-The [documentation](https://storopoli.github.io/BayesFactors.jl/dev/) covers the method, the diagnostics and the full API.
+The [documentation](https://storopoli.github.io/BayesFactors.jl/stable/) covers the method, the diagnostics and the full API.
 
 ## License
 
