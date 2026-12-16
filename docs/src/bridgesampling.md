@@ -10,7 +10,7 @@ of one model from two inputs: draws from the posterior ``p(\theta \mid y)``, and
 that evaluates the unnormalised log posterior ``\log q(\theta) = \log p(y \mid \theta) +
 \log p(\theta)`` at any parameter value. It fits a multivariate normal proposal ``g`` to
 the draws, draws from ``g``, and combines the two sets of draws with the iterative
-estimator of Meng and Wong (1996). The [Method](method.md) page gives the formulas.
+estimator of [MengWong1996](@citet). The [Method](method.md) page gives the formulas.
 
 ## What the log density must be
 

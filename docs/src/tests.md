@@ -19,7 +19,7 @@ formulas are on the [Method](method.md) page.
 The data are normal with unknown variance ``\sigma^2``, which has the prior
 ``p(\sigma^2) \propto 1/\sigma^2`` under both hypotheses. The null is a standardised effect
 ``\delta = 0``; under the alternative, ``\delta \sim \mathrm{Cauchy}(0, r)`` with
-`rscale = r` (Rouder et al. 2009). For the one-sample test ``\delta = (\mu -
+`rscale = r` [Rouder2009](@cite). For the one-sample test ``\delta = (\mu -
 \mu_0)/\sigma``, and for the two-sample test ``\delta`` is the difference of the means over
 the common standard deviation.
 
@@ -127,7 +127,7 @@ BayesFactor: alternative over null (proportion test, rscale = 0.5, p0 = 0.5)
 `correlationbf(x, y)` tests ``\rho = 0`` for the correlation of a bivariate normal. The
 means and standard deviations have Jeffreys priors under both hypotheses. Under the
 alternative, ``(\rho + 1)/2 \sim \mathrm{Beta}(1/\kappa, 1/\kappa)`` with
-`rscale = κ` (Ly, Verhagen and Wagenmakers 2016): ``\kappa = 1`` is the uniform prior on
+`rscale = κ` [Ly2016](@cite): ``\kappa = 1`` is the uniform prior on
 ``(-1, 1)``, and smaller values concentrate the prior around 0. The Bayes factor depends on
 the data through the sample correlation ``r`` and the sample size ``n``, so
 `correlationbf(; r, n)` computes it from those.

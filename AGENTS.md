@@ -89,6 +89,10 @@ produced by running R are fine as test fixtures.
 - Every exported name has a docstring. Documenter runs with `checkdocs = :exports`.
 - `show` methods use `round(x; sigdigits = n)`. Do not add Printf.
 - README and docs prose is plain and short. No marketing language.
+- Docs pages cite papers with DocumenterCitations: the entry goes in `docs/src/refs.bib`
+  and the text uses `[Key](@cite)` or `[Key](@citet)`. The reference list is the
+  `@bibliography` block in `docs/src/method.md`. Docstrings cite in plain text, such as
+  "Rouder et al. (2009)", because the REPL would show the link markup.
 
 ## Git and pull requests
 

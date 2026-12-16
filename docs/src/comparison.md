@@ -7,7 +7,7 @@ The Bayes factor of model ``M_1`` over model ``M_2`` is the ratio of their evide
 ```
 
 and it turns prior odds into posterior odds: ``p(M_1 \mid y) / p(M_2 \mid y) =
-\mathrm{BF}_{12} \cdot p(M_1) / p(M_2)``. Kass and Raftery (1995) review its use and
+\mathrm{BF}_{12} \cdot p(M_1) / p(M_2)``. [KassRaftery1995](@citet) review its use and
 interpretation. The package computes both from evidences, on the log scale, and carries
 the numerical standard error of each evidence into the result.
 
