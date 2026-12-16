@@ -14,15 +14,15 @@ p(y) = \frac{\mathrm{E}_g\big[q(\theta)\, h(\theta)\big]}
             {\mathrm{E}_{p(\theta \mid y)}\big[g(\theta)\, h(\theta)\big]},
 ```
 
-because the numerator is ``\int q g h`` and the denominator is ``\int q g h / p(y)`` (Meng
-and Wong 1996). The identity holds for any ``g`` and ``h``, including a ``g`` with mass
-outside the support of ``q``. Replacing the two expectations by sample means over ``N_2``
+because the numerator is ``\int q g h`` and the denominator is ``\int q g h / p(y)``
+[MengWong1996](@cite). The identity holds for any ``g`` and ``h``, including a ``g`` with
+mass outside the support of ``q``. Replacing the two expectations by sample means over ``N_2``
 proposal draws ``\tilde\theta_j \sim g`` and ``N_1`` posterior draws ``\theta_i`` gives a
 consistent estimator.
 
 ### The iterative estimator
 
-Meng and Wong (1996) show that, for independent draws, the bridge function with the
+[MengWong1996](@citet) show that, for independent draws, the bridge function with the
 smallest asymptotic relative error is
 
 ```math
@@ -40,7 +40,7 @@ q(\tilde\theta_j) / g(\tilde\theta_j)`` at the proposal draws,
        {\frac{1}{N_1} \sum_{i=1}^{N_1} \dfrac{1}{s_1 l_{1i} + s_2\, \hat p(y)^{(t)}}} .
 ```
 
-Gronau et al. (2017) describe the method with a normal proposal fitted to posterior
+[Gronau2017](@citet) describe the method with a normal proposal fitted to posterior
 draws.
 
 The package runs the iteration in log space. With ``x_{1i} = \log l_{1i} - l^*``,
@@ -99,8 +99,8 @@ f_2 &= \frac{g(\theta)}{s_1 \hat p(\theta \mid y) + s_2 g(\theta)}
 \end{aligned}
 ```
 
-Following Frühwirth-Schnatter (2004), the relative mean squared error of ``\hat p(y)`` is
-approximately
+Following [FruhwirthSchnatter2004](@citet), the relative mean squared error of
+``\hat p(y)`` is approximately
 
 ```math
 \mathrm{RE}^2 = \frac{\widehat{\mathrm{Var}}(f_1)}{N_2\, \overline{f_1}^{\,2}}
@@ -158,9 +158,9 @@ d\psi``. Writing the likelihood through Bayes' theorem under ``M_1`` gives
    \,\middle|\, \theta_0, y, M_1\right],
 ```
 
-the generalisation of Verdinelli and Wasserman (1995). When ``p_0(\psi) = p_1(\psi \mid
+the generalisation of [VerdinelliWasserman1995](@citet). When ``p_0(\psi) = p_1(\psi \mid
 \theta_0)`` the expectation is 1, and the Bayes factor is the ratio of the posterior to the
-prior density of ``\theta`` at ``\theta_0`` (Dickey 1971). [`savagedickey`](@ref) returns its
+prior density of ``\theta`` at ``\theta_0`` [Dickey1971](@cite). [`savagedickey`](@ref) returns its
 inverse, ``\mathrm{BF}_{10}``.
 
 The posterior density at ``\theta_0`` is a Gaussian kernel estimate on an unconstrained
@@ -219,7 +219,7 @@ is an error rather than an infinite or degenerate input.
 
 With effect size ``\delta \mid g \sim N(0, g r^2)`` and ``g \sim
 \mathrm{InverseGamma}(1/2, 1/2)``, so that ``\delta \sim \mathrm{Cauchy}(0, r)``, and the
-prior ``1/\sigma^2`` on the variance under both hypotheses (Rouder et al. 2009),
+prior ``1/\sigma^2`` on the variance under both hypotheses [Rouder2009](@cite),
 
 ```math
 \mathrm{BF}_{10} =
@@ -284,7 +284,7 @@ the prior, and ``\mathrm{BF}_{10} = 2^n B(y + 1, n - y + 1)``. For any ``p_0`` a
 
 With ``(\rho + 1)/2 \sim \mathrm{Beta}(1/\kappa, 1/\kappa)`` and Jeffreys priors on the
 means and standard deviations, the Bayes factor depends on the sample correlation ``r`` and
-the sample size ``n`` (Ly, Verhagen and Wagenmakers 2016, eq. 25):
+the sample size ``n`` [Ly2016; eq. 25](@cite):
 
 ```math
 \mathrm{BF}_{10} =
@@ -330,12 +330,5 @@ form, ``1 - r^2`` is computed in the precision of ``r`` before conversion to `Fl
 
 ## References
 
-- Dickey (1971), Annals of Mathematical Statistics 42, 204-223.
-- Frühwirth-Schnatter (2004), Econometrics Journal 7, 143-167.
-- Gronau et al. (2017), Journal of Mathematical Psychology 81, 80-97.
-- Kass and Raftery (1995), Journal of the American Statistical Association 90, 773-795.
-- Ly, Verhagen and Wagenmakers (2016), Journal of Mathematical Psychology 72, 19-32.
-- Meng and Wong (1996), Statistica Sinica 6, 831-860.
-- Rouder et al. (2009), Psychonomic Bulletin and Review 16, 225-237.
-- Verdinelli and Wasserman (1995), Journal of the American Statistical Association 90,
-  614-618.
+```@bibliography
+```

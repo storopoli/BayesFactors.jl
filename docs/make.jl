@@ -1,7 +1,10 @@
 using Documenter
+using DocumenterCitations
 using BayesFactors
 
 DocMeta.setdocmeta!(BayesFactors, :DocTestSetup, :(using BayesFactors); recursive=true)
+
+bib = CitationBibliography(joinpath(@__DIR__, "src", "refs.bib"); style=:authoryear)
 
 makedocs(;
     modules=[BayesFactors],
@@ -22,6 +25,7 @@ makedocs(;
         "API" => "api.md",
     ],
     checkdocs=:exports,
+    plugins=[bib],
 )
 
 deploydocs(; repo="github.com/storopoli/BayesFactors.jl", devbranch="main")

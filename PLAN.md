@@ -25,7 +25,8 @@ One pull request each, in this order.
 - [x] 11. Review fixes: default tests
 - [x] 12. Review fixes: Turing extension
 - [x] 13. API changes before the release (section 2)
-- [ ] 14. Release: delete this file, check the registration list in section 8
+- [x] 14. Bibliography in the docs: DocumenterCitations, `docs/src/refs.bib`
+- [ ] 15. Release: delete this file, check the registration list in section 8
 
 After the release, in other repositories: a companion script and a lecture section for
 `storopoli/Bayesian-Statistics`, and a blog post (section 9).
@@ -1097,7 +1098,7 @@ BayesFactors.jl/
 ├── test/fixtures/{generate.R,bayesfactor_r.toml}
 ├── test/turing/{Project.toml,runtests.jl,extraction.jl,evidence.jl}
 ├── test/flexichains07/{Project.toml,runtests.jl}
-└── docs/{Project.toml,make.jl,src/{index,bridgesampling,turing,comparison,savagedickey,tests,diagnostics,method,api}.md}
+└── docs/{Project.toml,make.jl,src/refs.bib,src/{index,bridgesampling,turing,comparison,savagedickey,tests,diagnostics,method,api}.md}
 ```
 
 - Licence: MIT OR Apache-2.0.
@@ -1114,7 +1115,7 @@ BayesFactors.jl/
   into the environment's `Project.toml`, which must not be committed. The core
   `test/Project.toml` does not need this: `Pkg.test()` adds the package itself.
 
-Registration list for milestone 14:
+Registration list for milestone 15:
 
 1. Upper-bounded compat for every dependency, weak dependency and extra.
 2. The registry's licence check finds an OSI licence in `LICENSE-MIT` or `LICENSE-APACHE`.

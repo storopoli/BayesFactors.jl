@@ -1,7 +1,7 @@
 # Savage-Dickey
 
 For a point null ``\theta = \theta_0`` nested in a model ``M_1``, the Bayes factor of
-``M_1`` over the null model ``M_0`` can be computed from ``M_1`` alone (Dickey 1971):
+``M_1`` over the null model ``M_0`` can be computed from ``M_1`` alone [Dickey1971](@cite):
 
 ```math
 \mathrm{BF}_{10} = \frac{p(\theta_0 \mid M_1)}{p(\theta_0 \mid y, M_1)},
@@ -26,7 +26,7 @@ all four of these hold:
 because it never sees ``M_0``. When the parameters are independent a priori under ``M_1``
 and ``M_0`` uses the same prior for ``\psi``, as in the example of the
 [Turing models](turing.md) page, the second condition holds. When it fails, the ratio is
-not the Bayes factor. Verdinelli and Wasserman (1995) give the correction factor for that
+not the Bayes factor. [VerdinelliWasserman1995](@citet) give the correction factor for that
 case, a posterior expectation of the ratio of the two priors of ``\psi``; this package
 does not compute it. Bridge sampling both models and calling [`bayesfactor`](@ref) works
 in every case.
