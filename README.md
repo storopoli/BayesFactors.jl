@@ -3,6 +3,7 @@
 [![Stable docs](https://img.shields.io/badge/docs-stable-blue.svg)](https://storopoli.github.io/BayesFactors.jl/stable/)
 [![Dev docs](https://img.shields.io/badge/docs-dev-blue.svg)](https://storopoli.github.io/BayesFactors.jl/dev/)
 [![CI](https://github.com/storopoli/BayesFactors.jl/actions/workflows/CI.yml/badge.svg?branch=main)](https://github.com/storopoli/BayesFactors.jl/actions/workflows/CI.yml)
+[![Coverage](https://codecov.io/gh/storopoli/BayesFactors.jl/branch/main/graph/badge.svg)](https://codecov.io/gh/storopoli/BayesFactors.jl)
 
 BayesFactors.jl estimates a model's marginal likelihood from its posterior draws by bridge sampling, compares models with Bayes factors and posterior model probabilities, and has default Bayesian tests with the same priors as R's BayesFactor package.
 
