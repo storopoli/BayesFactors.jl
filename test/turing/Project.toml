@@ -18,6 +18,7 @@ Turing = "fce5fe82-541a-59a6-adf8-730c64b5f9a0"
 [compat]
 AbstractMCMC = "5"
 Aqua = "0.8"
+BayesFactors = "0.1"
 DynamicPPL = "0.42.14"
 FlexiChains = "0.6, 0.7"
 LinearAlgebra = "1"
